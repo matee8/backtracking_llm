@@ -132,9 +132,8 @@ class GenerationSession:
 
         with context_manager:
             outputs = self.model(
-                input_ids=(self._input_ids[:,
-                                           -1:] if self._generated_token_count
-                           > 0 else self._input_ids),
+                input_ids=(self._input_ids if self._past_key_values is None else
+                           self._input_ids[:, -1:]),
                 past_key_values=self._past_key_values,
                 use_cache=True)
             next_token_logits = outputs.logits[:, -1, :]
@@ -212,7 +211,7 @@ class GenerationSession:
             current_length = self._past_key_values.get_seq_length()
             new_length = current_length - n_tokens
             if new_length > 0:
-                self._past_key_values.crop(new_length)
+                self._past_key_values.crop(-n_tokens)
             else:
                 self._past_key_values = None
 

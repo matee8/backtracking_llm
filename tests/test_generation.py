@@ -4,7 +4,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 import torch
-from transformers import DynamicCache, PreTrainedTokenizer, PreTrainedModel
+from transformers import (DynamicCache, LlamaConfig, LlamaForCausalLM,
+                          PreTrainedModel, PreTrainedTokenizer)
 
 from backtracking_llm.generation import Generator, GenerationSession
 from backtracking_llm.decision import Operator
@@ -37,6 +38,18 @@ def mock_tokenizer():
     tokenizer.decode.return_value = 'decoded text'
 
     return tokenizer
+
+
+@pytest.fixture(scope='module')
+def tiny_model():
+    torch.manual_seed(0)
+    config = LlamaConfig(vocab_size=32,
+                         hidden_size=16,
+                         intermediate_size=32,
+                         num_hidden_layers=2,
+                         num_attention_heads=2,
+                         max_position_embeddings=64)
+    return LlamaForCausalLM(config).eval()
 
 
 def test_generator_init(mock_model, mock_tokenizer):
@@ -424,7 +437,7 @@ def test_generation_backtrack_rolls_back_kv_cache(mock_model, mock_tokenizer):
 
     session.backtrack(2)
 
-    mock_cache.crop.assert_called_once_with(3)
+    mock_cache.crop.assert_called_once_with(-2)
 
 
 def test_generation_backtrack_empties_kv_cache(mock_model, mock_tokenizer):
@@ -440,3 +453,37 @@ def test_generation_backtrack_empties_kv_cache(mock_model, mock_tokenizer):
     session.backtrack(5)
 
     assert session._past_key_values is None
+
+
+@pytest.mark.parametrize('prompt_ids', [[1], [1, 2, 3]])
+@pytest.mark.parametrize('rounds', [
+    [(1, 1)],
+    [(3, 1)],
+    [(3, 3)],
+    [(1, 1), (1, 1), (1, 1)],
+    [(4, 2), (1, 2), (2, 3)],
+])
+def test_generation_after_backtrack_matches_uncached_model(
+        tiny_model, mock_tokenizer, prompt_ids, rounds):
+    mock_tokenizer.eos_token_id = -1
+    mock_tokenizer.return_value.input_ids = torch.tensor([prompt_ids])
+    session = GenerationSession(tiny_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                top_k=32)
+
+    for n_steps, n_backtrack in rounds:
+        for _ in range(n_steps):
+            session.step()
+        session.backtrack(n_backtrack)
+
+    context = session.token_ids
+    result = session.step()
+
+    with torch.no_grad():
+        logits = tiny_model(input_ids=context, use_cache=False).logits[0, -1]
+    expected = torch.softmax(logits, dim=-1).sort(descending=True).values
+    torch.testing.assert_close(result.probabilities,
+                               expected,
+                               rtol=0,
+                               atol=1e-5)

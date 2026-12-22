@@ -19,15 +19,14 @@ logger = logging.getLogger(__name__)
 
 @runtime_checkable
 class Operator(Protocol):
-    """A protocol for decision functions
-    """
+    """A protocol for decision functions"""
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
         """Determines whether to backtrack based on the latest generated token.
 
         Args:
-            logits: The raw logits from the model for the curret token.
+            logits: The raw logits from the model for the current token.
             probabilities: The probabilities for the current token.
             position: The position of the chosen token.
             token: The string representation of the chosen token.

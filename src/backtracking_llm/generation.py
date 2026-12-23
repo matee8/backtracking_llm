@@ -8,8 +8,10 @@ from typing import DefaultDict, List, Optional, Set
 import torch
 from torch import Tensor
 from torch.nn import functional as F
-from transformers import (AutoModelForCausalLM, AutoTokenizer, DynamicCache,
-                          PreTrainedModel, PreTrainedTokenizer)
+from transformers import (AutoModelForCausalLM, AutoTokenizer, PreTrainedModel,
+                          PreTrainedTokenizer)
+
+from backtracking_llm.cache import RollbackCache
 from backtracking_llm.decision import Operator
 
 logger = logging.getLogger(__name__)
@@ -111,7 +113,7 @@ class GenerationSession:
         self._input_ids: Tensor = inputs.input_ids
         self.prompt_length = self._input_ids.shape[1]
 
-        self._past_key_values: Optional[DynamicCache] = None
+        self._cache: Optional[RollbackCache] = None
         self._generated_token_count = 0
         self._done = False
         self._banned_token_ids: DefaultDict[int, Set[int]] = defaultdict(set)
@@ -153,14 +155,17 @@ class GenerationSession:
         context_manager = (torch.inference_mode() if hasattr(
             torch, 'inference_mode') else torch.no_grad())
 
+        new_input_ids = self._input_ids[:, -1:]
+        if self._cache is None:
+            self._cache = RollbackCache(self.model.config)
+            new_input_ids = self._input_ids
+
         with context_manager:
-            outputs = self.model(
-                input_ids=(self._input_ids if self._past_key_values is None else
-                           self._input_ids[:, -1:]),
-                past_key_values=self._past_key_values,
-                use_cache=True)
+            outputs = self.model(input_ids=new_input_ids,
+                                 past_key_values=self._cache,
+                                 use_cache=True)
             next_token_logits = outputs.logits[:, -1, :]
-            self._past_key_values = outputs.past_key_values
+            self._cache.save(self._input_ids.shape[1])
 
         if self.temperature > 0:
             next_token_logits = next_token_logits / self.temperature
@@ -172,7 +177,7 @@ class GenerationSession:
                 -1, torch.tensor(banned, device=next_token_logits.device),
                 float('-inf'))
 
-        vocab_size = self.model.config.vocab_size
+        vocab_size = next_token_logits.shape[-1]
         top_k = min(self.top_k, vocab_size - len(banned))
 
         top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
@@ -253,13 +258,8 @@ class GenerationSession:
         self._ban_token(position, int(self._input_ids[0, position].item()))
         self._input_ids = self._input_ids[:, :-n_tokens]
 
-        if self._past_key_values is not None:
-            current_length = self._past_key_values.get_seq_length()
-            new_length = current_length - n_tokens
-            if new_length > 0:
-                self._past_key_values.crop(-n_tokens)
-            else:
-                self._past_key_values = None
+        if self._cache is not None and not self._cache.rollback(n_tokens):
+            self._cache = None
 
         self._generated_token_count -= n_tokens
         self._done = False

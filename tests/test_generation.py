@@ -433,35 +433,6 @@ def test_generation_backtrack_returns_on_0_tokens(mock_model, mock_tokenizer,
     assert shape_before == shape_after
 
 
-def test_generation_backtrack_rolls_back_kv_cache(mock_model, mock_tokenizer):
-    session = GenerationSession(mock_model, mock_tokenizer, prompt='hi')
-    input_ids = torch.tensor([[0, 1, 2, 3, 4]])
-    mock_cache = MagicMock(spec=DynamicCache)
-    mock_cache.get_seq_length.return_value = 5
-
-    session._input_ids = input_ids
-    session._past_key_values = mock_cache
-
-    session.backtrack(2)
-
-    mock_cache.crop.assert_called_once_with(-2)
-
-
-def test_generation_backtrack_empties_kv_cache(mock_model, mock_tokenizer):
-    session = GenerationSession(mock_model, mock_tokenizer, prompt='')
-    input_ids = torch.tensor([[0, 1, 2, 3, 4]])
-    mock_cache = MagicMock(spec=DynamicCache)
-    mock_cache.get_seq_length.return_value = 5
-
-    session._input_ids = input_ids
-    session._past_key_values = mock_cache
-    session.prompt_length = 0
-
-    session.backtrack(5)
-
-    assert session._past_key_values is None
-
-
 @pytest.mark.parametrize('prompt_ids', [[1], [1, 2, 3]])
 @pytest.mark.parametrize('rounds', [
     [(1, 1)],

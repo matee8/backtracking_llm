@@ -8,7 +8,10 @@ from transformers import (DynamicCache, LlamaConfig, LlamaForCausalLM,
                           PreTrainedModel, PreTrainedTokenizer)
 
 from backtracking_llm.generation import Generator, GenerationSession
-from backtracking_llm.decision import Operator, ProbabilityThreshold
+from backtracking_llm.decision import (EntropyThreshold, LogitThreshold,
+                                       NGramOverlap, Operator, ProbabilityDrop,
+                                       ProbabilityMargin, ProbabilityThreshold,
+                                       ProbabilityTrend, Repetition)
 
 # pylint: disable=redefined-outer-name
 # pylint: disable=protected-access
@@ -484,7 +487,12 @@ def test_generation_after_backtrack_matches_uncached_model(
 
     with torch.no_grad():
         logits = tiny_model(input_ids=context, use_cache=False).logits[0, -1]
-    expected = torch.softmax(logits, dim=-1).sort(descending=True).values
+    allowed = [
+        i for i in range(32)
+        if i not in session._banned_token_ids[context.shape[1]]
+    ]
+    expected = torch.softmax(logits[allowed],
+                             dim=-1).sort(descending=True).values
     torch.testing.assert_close(result.probabilities,
                                expected,
                                rtol=0,
@@ -549,3 +557,122 @@ def test_generation_stops_on_any_eos_token(mock_model, mock_tokenizer,
     session.step()
 
     assert session.done
+
+
+def ranked_tokens(model, context):
+    with torch.no_grad():
+        logits = model(input_ids=context, use_cache=False).logits[0, -1]
+    return logits.argsort(descending=True).tolist()
+
+
+@pytest.fixture
+def greedy_session(tiny_model, mock_tokenizer):
+    mock_tokenizer.eos_token_id = -1
+    return GenerationSession(tiny_model,
+                             mock_tokenizer,
+                             prompt='hi',
+                             temperature=0.0,
+                             top_k=32,
+                             max_backtracks_per_position=2)
+
+
+def test_rejected_tokens_are_not_chosen_again(tiny_model, greedy_session):
+    ranking = ranked_tokens(tiny_model, greedy_session.token_ids)
+
+    chosen = [greedy_session.step().token_id]
+    for _ in range(2):
+        greedy_session.backtrack(1)
+        chosen.append(greedy_session.step().token_id)
+
+    assert chosen == ranking[:3]
+
+
+def test_backtrack_bans_first_removed_token(tiny_model, greedy_session):
+    ranking = ranked_tokens(tiny_model, greedy_session.token_ids)
+    for _ in range(3):
+        greedy_session.step()
+
+    greedy_session.backtrack(3)
+
+    assert greedy_session.step().token_id == ranking[1]
+
+
+def test_bans_are_lifted_when_earlier_tokens_change(tiny_model, greedy_session):
+    greedy_session.step()
+    greedy_session.step()
+    greedy_session.backtrack(1)
+    greedy_session.step()
+    greedy_session.backtrack(2)
+    greedy_session.step()
+
+    ranking = ranked_tokens(tiny_model, greedy_session.token_ids)
+
+    assert greedy_session.step().token_id == ranking[0]
+
+
+def test_backtrack_is_ignored_when_position_limit_is_reached(greedy_session):
+    greedy_session.operator = Mock(spec=Operator, return_value=0)
+    for _ in range(2):
+        greedy_session.step()
+        greedy_session.backtrack(1)
+    greedy_session.step()
+    token_ids = greedy_session.token_ids
+    greedy_session.operator.backtrack.reset_mock()
+
+    greedy_session.backtrack(1)
+
+    assert torch.equal(greedy_session.token_ids, token_ids)
+    assert greedy_session.generated_token_count == 1
+    greedy_session.operator.backtrack.assert_not_called()
+
+
+def test_ignored_backtrack_keeps_session_done(tiny_model, mock_tokenizer):
+    session = GenerationSession(tiny_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                max_new_tokens=1,
+                                max_backtracks_per_position=1)
+    session.step()
+    session.backtrack(1)
+    session.step()
+
+    session.backtrack(1)
+
+    assert session.done
+
+
+def test_generation_session_raises_for_invalid_backtrack_limit(
+        mock_model, mock_tokenizer):
+    with pytest.raises(ValueError, match='`max_backtracks_per_position`'):
+        GenerationSession(mock_model,
+                          mock_tokenizer,
+                          prompt='hi',
+                          max_backtracks_per_position=0)
+
+
+@pytest.mark.parametrize('temperature', [0.0, 1.0])
+@pytest.mark.parametrize('operator', [
+    ProbabilityThreshold(0.99, backtrack_count=3),
+    EntropyThreshold(0.0, backtrack_count=3),
+    ProbabilityMargin(1.0, backtrack_count=3),
+    ProbabilityDrop(0.0, backtrack_count=3),
+    ProbabilityTrend(2, 0.99, backtrack_count=3),
+    LogitThreshold(1e9, backtrack_count=3),
+    Repetition(1),
+    NGramOverlap(2, backtrack_count=3),
+],
+                         ids=lambda operator: type(operator).__name__)
+def test_generate_terminates_with_aggressive_operator(tiny_model,
+                                                      mock_tokenizer, operator,
+                                                      temperature):
+    mock_tokenizer.eos_token_id = -1
+    mock_tokenizer.decode.side_effect = lambda ids, **_: str(ids)
+    generator = Generator(tiny_model, mock_tokenizer)
+
+    generator.generate('prompt',
+                       operator=operator,
+                       max_new_tokens=10,
+                       temperature=temperature,
+                       max_backtracks_per_position=2)
+
+    assert mock_tokenizer.decode.call_args[0][0].shape[0] == 10

@@ -2,7 +2,8 @@
 
 import dataclasses
 import logging
-from typing import List, Optional, Set
+from collections import Counter, defaultdict
+from typing import DefaultDict, List, Optional, Set
 
 import torch
 from torch import Tensor
@@ -57,7 +58,8 @@ class GenerationSession:
                  max_new_tokens: int = 100,
                  temperature: float = 1.0,
                  top_k: int = 50,
-                 stop_sequences: Optional[List[str]] = None) -> None:
+                 stop_sequences: Optional[List[str]] = None,
+                 max_backtracks_per_position: int = 5) -> None:
         """Initialize a generation session.
 
         Args:
@@ -73,15 +75,22 @@ class GenerationSession:
                 likely token at every step.
             top_k: Top-k filtering parameter.
             stop_sequences: Strings that trigger termination.
+            max_backtracks_per_position: How many times generation may return to
+                the same position. Further backtracks to it are ignored, which
+                guarantees termination. Must be a positive integer.
         Raises:
-            ValueError: If `backtrack_every_n` is not a positive integer, or if
-                `temperature` is negative.
+            ValueError: If `backtrack_every_n` or `max_backtracks_per_position`
+                is not a positive integer, or if `temperature` is negative.
         """
         if backtrack_every_n < 1:
             raise ValueError('`backtrack_every_n` must be a positive integer')
 
         if temperature < 0:
             raise ValueError('`temperature` must be non-negative')
+
+        if max_backtracks_per_position < 1:
+            raise ValueError(
+                '`max_backtracks_per_position` must be a positive integer')
 
         self.model = model
         self.tokenizer = tokenizer
@@ -92,6 +101,7 @@ class GenerationSession:
         self.temperature = temperature
         self.top_k = top_k
         self.stop_sequences = stop_sequences or []
+        self.max_backtracks_per_position = max_backtracks_per_position
         self._eos_token_ids = self._collect_eos_token_ids()
 
         device = model.device
@@ -102,6 +112,8 @@ class GenerationSession:
         self._past_key_values: Optional[DynamicCache] = None
         self._generated_token_count = 0
         self._done = False
+        self._banned_token_ids: DefaultDict[int, Set[int]] = defaultdict(set)
+        self._backtracks_per_position: Counter[int] = Counter()
 
         self._current_output: Optional[str] = None
 
@@ -148,8 +160,15 @@ class GenerationSession:
         if self.temperature > 0:
             next_token_logits = next_token_logits / self.temperature
 
+        position = self._input_ids.shape[1]
+        banned = sorted(self._banned_token_ids.get(position, ()))
+        if banned:
+            next_token_logits = next_token_logits.index_fill(
+                -1, torch.tensor(banned, device=next_token_logits.device),
+                float('-inf'))
+
         vocab_size = self.model.config.vocab_size
-        top_k = min(self.top_k, vocab_size)
+        top_k = min(self.top_k, vocab_size - len(banned))
 
         top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
         top_k_probs = F.softmax(top_k_logits, dim=-1)
@@ -191,11 +210,14 @@ class GenerationSession:
     def backtrack(self, n_tokens: int) -> None:
         """Remove the last n tokens from the generation.
 
+        The first removed token is banned from being chosen again at its
+        position until an earlier token changes. The request is ignored if
+        generation already returned to that position
+        `max_backtracks_per_position` times.
+
         Args:
             n_tokens: Number of tokens to remove. Clipped to prompt length.
-
-        Raises:
-            RuntimeError: If n_tokens is negative.
+                Negative values are ignored.
         """
         if n_tokens < 0:
             logger.warning('Cannot backtrack negative tokens.')
@@ -212,8 +234,17 @@ class GenerationSession:
             logger.warning('Backtrack of 0 tokens requested, ignoring')
             return
 
+        position = self._input_ids.shape[1] - n_tokens
+        if (self._backtracks_per_position[position]
+                >= self.max_backtracks_per_position):
+            logger.debug('Backtrack limit reached at position %d, ignoring',
+                         position)
+            return
+
         logger.info('Backtracking %d tokens', n_tokens)
 
+        self._backtracks_per_position[position] += 1
+        self._ban_token(position, int(self._input_ids[0, position].item()))
         self._input_ids = self._input_ids[:, :-n_tokens]
 
         if self._past_key_values is not None:
@@ -244,6 +275,12 @@ class GenerationSession:
         return (f'<GenerationSession generated={self._generated_token_count}/'
                 f'{self.max_new_tokens}, done={self._done}, '
                 f'prompt_len={self.prompt_length}>')
+
+    def _ban_token(self, position: int, token_id: int) -> None:
+        """Bans a token at a position and lifts the bans at later positions."""
+        for later in [p for p in self._banned_token_ids if p > position]:
+            del self._banned_token_ids[later]
+        self._banned_token_ids[position].add(token_id)
 
     def _collect_eos_token_ids(self) -> Set[int]:
         """Returns every EOS token ID declared by the model or tokenizer."""
@@ -318,7 +355,8 @@ class Generator:
                  backtrack_every_n: int = 1,
                  temperature: float = 1.0,
                  top_k: int = 50,
-                 stop_sequences: Optional[List[str]] = None) -> str:
+                 stop_sequences: Optional[List[str]] = None,
+                 max_backtracks_per_position: int = 5) -> str:
         """Generates text from a prompt using the backtracking strategy.
 
         Args:
@@ -336,23 +374,28 @@ class Generator:
                 for top-k-filtering.
             stop_sequences: A list of strings that, if generated, will cause the
                 generation to stop.
+            max_backtracks_per_position: How many times generation may return to
+                the same position. Further backtracks to it are ignored, which
+                guarantees termination. Must be a positive integer.
 
         Returns:
             The generated text, including the initial prompt.
 
         Raises:
-            ValueError: If `backtrack_every_n` is not a positive integer, or if
-                `temperature` is negative.
+            ValueError: If `backtrack_every_n` or `max_backtracks_per_position`
+                is not a positive integer, or if `temperature` is negative.
         """
-        session = GenerationSession(model=self.model,
-                                    tokenizer=self.tokenizer,
-                                    prompt=prompt,
-                                    operator=operator,
-                                    max_new_tokens=max_new_tokens,
-                                    temperature=temperature,
-                                    top_k=top_k,
-                                    stop_sequences=stop_sequences,
-                                    backtrack_every_n=backtrack_every_n)
+        session = GenerationSession(
+            model=self.model,
+            tokenizer=self.tokenizer,
+            prompt=prompt,
+            operator=operator,
+            max_new_tokens=max_new_tokens,
+            temperature=temperature,
+            top_k=top_k,
+            stop_sequences=stop_sequences,
+            backtrack_every_n=backtrack_every_n,
+            max_backtracks_per_position=max_backtracks_per_position)
 
         while not session.done:
             result = session.step()

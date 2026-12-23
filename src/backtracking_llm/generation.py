@@ -2,7 +2,7 @@
 
 import dataclasses
 import logging
-from typing import List, Optional
+from typing import List, Optional, Set
 
 import torch
 from torch import Tensor
@@ -69,14 +69,19 @@ class GenerationSession:
                 `operator` is called. A value of 1 means it's called for every
                 new token. Must be a positive integer.
             max_new_tokens: Maximum new tokens to generate.
-            temperature: Sampling temperature.
+            temperature: Sampling temperature. A value of 0 selects the most
+                likely token at every step.
             top_k: Top-k filtering parameter.
             stop_sequences: Strings that trigger termination.
         Raises:
-            ValueError: If `backtrack_every_n` is not a positive integer.
+            ValueError: If `backtrack_every_n` is not a positive integer, or if
+                `temperature` is negative.
         """
         if backtrack_every_n < 1:
             raise ValueError('`backtrack_every_n` must be a positive integer')
+
+        if temperature < 0:
+            raise ValueError('`temperature` must be non-negative')
 
         self.model = model
         self.tokenizer = tokenizer
@@ -87,6 +92,7 @@ class GenerationSession:
         self.temperature = temperature
         self.top_k = top_k
         self.stop_sequences = stop_sequences or []
+        self._eos_token_ids = self._collect_eos_token_ids()
 
         device = model.device
         inputs = tokenizer(prompt, return_tensors='pt').to(device)
@@ -148,7 +154,10 @@ class GenerationSession:
         top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
         top_k_probs = F.softmax(top_k_logits, dim=-1)
 
-        chosen_index = torch.multinomial(top_k_probs, num_samples=1)
+        if self.temperature > 0:
+            chosen_index = torch.multinomial(top_k_probs, num_samples=1)
+        else:
+            chosen_index = top_k_probs.argmax(dim=-1, keepdim=True)
         next_token_id = top_k_indices[0, chosen_index].item()
         logger.debug('Sampled token ID: %d', next_token_id)
 
@@ -156,8 +165,8 @@ class GenerationSession:
         if (self.operator is not None and
             (self._generated_token_count + 1) % self.backtrack_every_n == 0):
             token_str = self.tokenizer.decode(next_token_id)
-            backtrack_count = self.operator(top_k_logits.squeeze(),
-                                            top_k_probs.squeeze(),
+            backtrack_count = self.operator(top_k_logits.squeeze(0),
+                                            top_k_probs.squeeze(0),
                                             int(chosen_index.item()), token_str)
             if backtrack_count > 0:
                 logger.info('Operator requested backtrack of %d tokens.',
@@ -176,7 +185,7 @@ class GenerationSession:
                         self._generated_token_count)
 
         return StepResult(token_id=int(next_token_id),
-                          probabilities=top_k_probs.squeeze(),
+                          probabilities=top_k_probs.squeeze(0),
                           backtrack_count=backtrack_count)
 
     def backtrack(self, n_tokens: int) -> None:
@@ -236,13 +245,28 @@ class GenerationSession:
                 f'{self.max_new_tokens}, done={self._done}, '
                 f'prompt_len={self.prompt_length}>')
 
+    def _collect_eos_token_ids(self) -> Set[int]:
+        """Returns every EOS token ID declared by the model or tokenizer."""
+        model_eos = self.model.generation_config.eos_token_id
+        if model_eos is None:
+            eos_token_ids = set()
+        elif isinstance(model_eos, int):
+            eos_token_ids = {model_eos}
+        else:
+            eos_token_ids = set(model_eos)
+
+        if self.tokenizer.eos_token_id is not None:
+            eos_token_ids.add(self.tokenizer.eos_token_id)
+
+        return eos_token_ids
+
     def _should_stop(self) -> bool:
         """Check if generation should stop based on stop sequences or limits."""
         if self._generated_token_count >= self.max_new_tokens:
             logger.debug('Stopping: max_new_tokens reached')
             return True
 
-        if self._input_ids[0, -1].item() == self.tokenizer.eos_token_id:
+        if self._input_ids[0, -1].item() in self._eos_token_ids:
             logger.debug('Stopping: EOS token detected')
             return True
 
@@ -306,7 +330,8 @@ class Generator:
                 `operator` is called. A value of 1 means it's called for every
                 new token. Must be a positive integer.
             temperature: The value used to modulate the next token
-                probabilities.
+                probabilities. A value of 0 selects the most likely token at
+                every step.
             top_k: The number of highest probability vocabulary tokens to keep
                 for top-k-filtering.
             stop_sequences: A list of strings that, if generated, will cause the
@@ -316,7 +341,8 @@ class Generator:
             The generated text, including the initial prompt.
 
         Raises:
-            ValueError: If `backtrack_every_n` is not a positive integer.
+            ValueError: If `backtrack_every_n` is not a positive integer, or if
+                `temperature` is negative.
         """
         session = GenerationSession(model=self.model,
                                     tokenizer=self.tokenizer,

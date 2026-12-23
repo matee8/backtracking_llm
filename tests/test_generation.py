@@ -8,7 +8,7 @@ from transformers import (DynamicCache, LlamaConfig, LlamaForCausalLM,
                           PreTrainedModel, PreTrainedTokenizer)
 
 from backtracking_llm.generation import Generator, GenerationSession
-from backtracking_llm.decision import Operator
+from backtracking_llm.decision import Operator, ProbabilityThreshold
 
 # pylint: disable=redefined-outer-name
 # pylint: disable=protected-access
@@ -22,6 +22,7 @@ def mock_model():
     model.return_value.logits = torch.randn(1, 1, 10)
     model.return_value.past_key_values = MagicMock(spec=DynamicCache)
     model.config.vocab_size = 32000
+    model.generation_config.eos_token_id = None
     return model
 
 
@@ -48,7 +49,8 @@ def tiny_model():
                          intermediate_size=32,
                          num_hidden_layers=2,
                          num_attention_heads=2,
-                         max_position_embeddings=64)
+                         max_position_embeddings=64,
+                         eos_token_id=None)
     return LlamaForCausalLM(config).eval()
 
 
@@ -487,3 +489,63 @@ def test_generation_after_backtrack_matches_uncached_model(
                                expected,
                                rtol=0,
                                atol=1e-5)
+
+
+def test_generation_is_greedy_when_temperature_is_zero(tiny_model,
+                                                       mock_tokenizer):
+    mock_tokenizer.eos_token_id = -1
+    session = GenerationSession(tiny_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                temperature=0.0,
+                                top_k=32)
+
+    for _ in range(10):
+        with torch.no_grad():
+            logits = tiny_model(input_ids=session.token_ids,
+                                use_cache=False).logits[0, -1]
+        assert session.step().token_id == logits.argmax().item()
+
+
+def test_generation_session_raises_for_negative_temperature(
+        mock_model, mock_tokenizer):
+    with pytest.raises(ValueError, match='`temperature` must be non-negative'):
+        GenerationSession(mock_model,
+                          mock_tokenizer,
+                          prompt='hi',
+                          temperature=-0.1)
+
+
+def test_generate_passes_1d_tensors_to_operator_when_top_k_is_one(
+        tiny_model, mock_tokenizer):
+    mock_tokenizer.eos_token_id = -1
+    generator = Generator(tiny_model, mock_tokenizer)
+
+    generator.generate('prompt',
+                       operator=ProbabilityThreshold(),
+                       max_new_tokens=3,
+                       top_k=1)
+
+    assert mock_tokenizer.decode.call_args[0][0].shape[0] == 3
+
+
+@pytest.mark.parametrize('model_eos, tokenizer_eos', [
+    ([4, 5], 9),
+    (5, 9),
+    (None, 5),
+    (5, None),
+])
+def test_generation_stops_on_any_eos_token(mock_model, mock_tokenizer,
+                                           model_eos, tokenizer_eos):
+    mock_model.return_value.logits = torch.full((1, 1, 10), -100.0)
+    mock_model.return_value.logits[0, 0, 5] = 100.0
+    mock_model.generation_config.eos_token_id = model_eos
+    mock_tokenizer.eos_token_id = tokenizer_eos
+    session = GenerationSession(mock_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                top_k=10)
+
+    session.step()
+
+    assert session.done

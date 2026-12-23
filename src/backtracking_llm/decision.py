@@ -7,14 +7,25 @@ model's output at a given step and return an integer value.
 
 # pylint: disable=unused-argument
 
+import itertools
 import logging
-from collections import deque
-from typing import Optional, Protocol, runtime_checkable, Set, Tuple
+from typing import (List, Optional, Protocol, runtime_checkable, Set, Tuple,
+                    TypeVar)
 
 import torch
 from torch import Tensor
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar('_T')
+
+
+def _remove_last(items: List[_T], n: int) -> List[_T]:
+    """Removes up to `n` items from the end of a list and returns them."""
+    start = max(0, len(items) - n)
+    removed = items[start:]
+    del items[start:]
+    return removed
 
 
 @runtime_checkable
@@ -33,7 +44,8 @@ class Operator(Protocol):
 
         Returns:
             0, if backtracking should not occur, otherwise, the number of tokens
-            that should be truncated.
+            that should be truncated. The request may be ignored, so operators
+            should only revert their state when `backtrack` is called.
         """
         ...
 
@@ -46,6 +58,13 @@ class Operator(Protocol):
 
         Args:
             n_tokens: Number of tokens removed from the end.
+        """
+
+    def reset(self) -> None:
+        """Called when a new generation starts.
+
+        Operators with internal state should return to their initial state.
+        Stateless operators can leave this method empty.
         """
 
 
@@ -61,6 +80,9 @@ class Never:
         return 0
 
     def backtrack(self, n_tokens: int) -> None:
+        pass
+
+    def reset(self) -> None:
         pass
 
 
@@ -116,6 +138,9 @@ class ProbabilityThreshold:
         return 0
 
     def backtrack(self, n_tokens: int) -> None:
+        pass
+
+    def reset(self) -> None:
         pass
 
     def __repr__(self) -> str:
@@ -185,6 +210,9 @@ class EntropyThreshold:
         return 0
 
     def backtrack(self, n_tokens: int) -> None:
+        pass
+
+    def reset(self) -> None:
         pass
 
     def __repr__(self) -> str:
@@ -264,6 +292,9 @@ class ProbabilityMargin:
     def backtrack(self, n_tokens: int) -> None:
         pass
 
+    def reset(self) -> None:
+        pass
+
     def __repr__(self) -> str:
         """Returns an executable representation of the operator."""
         return (f'ProbabilityMargin(min_margin={self.min_margin!r}, '
@@ -289,7 +320,7 @@ class ProbabilityDrop:
         max_drop: The maximum allowed relative drop in probability.
         backtrack_count: The number of tokens to backtrack if the condition is
             met.
-        _last_probability: Internal state to store the last token's probability.
+        _history: Internal state to store the probability of every token.
     """
 
     def __init__(self, max_drop: float = 0.8, backtrack_count: int = 1) -> None:
@@ -315,7 +346,7 @@ class ProbabilityDrop:
 
         self.max_drop = max_drop
         self.backtrack_count = backtrack_count
-        self._last_probability: Optional[float] = None
+        self._history: List[Optional[float]] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
@@ -327,24 +358,29 @@ class ProbabilityDrop:
                 'Chosen token position %d is out of bounds for '
                 'probability tensor of size %d.', position,
                 probabilities.shape[0])
-            self._last_probability = None
+            self._history.append(None)
             return 0
 
         current_probability = probabilities[position].item()
         backtrack = False
 
-        if self._last_probability is not None:
-            threshold = self._last_probability * (1.0 - self.max_drop)
+        last_probability = self._history[-1] if self._history else None
+        if last_probability is not None:
+            threshold = last_probability * (1.0 - self.max_drop)
             if current_probability < threshold:
                 backtrack = True
 
-        self._last_probability = current_probability
+        self._history.append(current_probability)
 
         return self.backtrack_count if backtrack else 0
 
     def backtrack(self, n_tokens: int) -> None:
-        if n_tokens > 0:
-            self._last_probability = None
+        """Remove the last n probabilities from the history."""
+        _remove_last(self._history, n_tokens)
+
+    def reset(self) -> None:
+        """Forget all probabilities."""
+        self._history.clear()
 
     def __repr__(self) -> str:
         """Returns an executable representation of the operator."""
@@ -369,14 +405,13 @@ class ProbabilityTrend:
     average.
 
     Attributes:
-        window_size: The maximum number of recent probabilities to store.
+        window_size: The maximum number of recent probabilities to average.
         drop_threshold: A ratio used to check against the historical mean.
             A backtrack is triggered if the current probability is less than
             `mean * relative_drop_threshold`.
         backtrack_count: The number of tokens to backtrack if the condition is
             met.
-        _history: A deque used as a sliding window to store recent
-            probabilities.
+        _history: Internal state to store the probability of every token.
     """
 
     def __init__(self,
@@ -411,7 +446,7 @@ class ProbabilityTrend:
         self.window_size = window_size
         self.drop_threshold = drop_threshold
         self.backtrack_count = backtrack_count
-        self._history: deque[float] = deque(maxlen=self.window_size)
+        self._history: List[float] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
@@ -428,8 +463,9 @@ class ProbabilityTrend:
         current_probability = probabilities[position].item()
         backtrack = False
 
-        if len(self._history) >= self.window_size // 2:
-            historical_mean = sum(self._history) / len(self._history)
+        window = self._history[-self.window_size:]
+        if len(window) >= self.window_size // 2:
+            historical_mean = sum(window) / len(window)
             threshold = historical_mean * self.drop_threshold
 
             if current_probability < threshold:
@@ -440,10 +476,12 @@ class ProbabilityTrend:
         return self.backtrack_count if backtrack else 0
 
     def backtrack(self, n_tokens: int) -> None:
-        """Remove last n entries from history."""
-        for _ in range(min(n_tokens, len(self._history))):
-            if self._history:
-                self._history.pop()
+        """Remove the last n probabilities from the history."""
+        _remove_last(self._history, n_tokens)
+
+    def reset(self) -> None:
+        """Forget all probabilities."""
+        self._history.clear()
 
     def __repr__(self) -> str:
         """Returns an executable representation of the operator."""
@@ -471,8 +509,7 @@ class Repetition:
 
     Attributes:
         max_repetitions: The maximum number of consecutive repetitions allowed.
-        _last_token: Internal state to store the last token.
-        _repeat_count: Internal state to count consecutive repetitions.
+        _tokens: Internal state to store every token.
     """
 
     def __init__(self, max_repetitions: int = 3) -> None:
@@ -490,35 +527,26 @@ class Repetition:
             raise ValueError('`max_repetitions` must be positive')
 
         self.max_repetitions = max_repetitions
-        self._last_token: Optional[str] = None
-        self._repeat_count = 0
+        self._tokens: List[str] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
         """Implements the Operator protocol by checking for and counting
         consecutive token repetitions.
         """
-        if token == self._last_token:
-            self._repeat_count += 1
-        else:
-            self._repeat_count = 1
-            self._last_token = token
+        self._tokens.append(token)
+        repeat_count = sum(1 for _ in itertools.takewhile(
+            lambda previous: previous == token, reversed(self._tokens)))
 
-        if self._repeat_count > self.max_repetitions:
-            backtrack_amount = self._repeat_count
-
-            self._repeat_count = 0
-            self._last_token = None
-
-            return backtrack_amount
-
-        return 0
+        return repeat_count if repeat_count > self.max_repetitions else 0
 
     def backtrack(self, n_tokens: int) -> None:
-        """Reset state on backtrack."""
-        if n_tokens > 0:
-            self._repeat_count = 0
-            self._last_token = None
+        """Remove the last n tokens from the history."""
+        _remove_last(self._tokens, n_tokens)
+
+    def reset(self) -> None:
+        """Forget all tokens."""
+        self._tokens.clear()
 
     def __repr__(self) -> str:
         """Returns an executable representation of the operator."""
@@ -541,8 +569,9 @@ class NGramOverlap:
     Attributes:
         ngram_size: The size of the token sequences to track.
         backtrack_count: THe number of tokens to remove upon detecting a repeat.
-        _window: A sliding window of the `n` most recent tokens.
+        _tokens: Internal state to store every token.
         _seen_ngrams: A set containing all unique n-grams encountered so far.
+        _new_ngrams: The n-gram each token added to `_seen_ngrams`, or None.
     """
 
     def __init__(self, ngram_size: int = 4, backtrack_count: int = 1) -> None:
@@ -566,44 +595,42 @@ class NGramOverlap:
 
         self.ngram_size = ngram_size
         self.backtrack_count = backtrack_count
-        self._window: deque[str] = deque(maxlen=self.ngram_size)
+        self._tokens: List[str] = []
         self._seen_ngrams: Set[Tuple[str, ...]] = set()
-        self._history_log: deque[Optional[Tuple[str, ...]]] = deque()
+        self._new_ngrams: List[Optional[Tuple[str, ...]]] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
         """Implements the Operator protocol by checking if the latest n-gram has
         been seen before.
         """
+        self._tokens.append(token)
 
-        self._window.append(token)
-
-        if len(self._window) < self.ngram_size:
-            self._history_log.append(None)
+        if len(self._tokens) < self.ngram_size:
+            self._new_ngrams.append(None)
             return 0
 
-        current_ngram = tuple(self._window)
+        current_ngram = tuple(self._tokens[-self.ngram_size:])
 
         if current_ngram in self._seen_ngrams:
-            self._history_log.append(None)
+            self._new_ngrams.append(None)
             return self.backtrack_count
-        else:
-            self._history_log.append(current_ngram)
-            self._seen_ngrams.add(current_ngram)
-            return 0
+
+        self._new_ngrams.append(current_ngram)
+        self._seen_ngrams.add(current_ngram)
+        return 0
 
     def backtrack(self, n_tokens: int) -> None:
-        """Remove tokens from window and revert seen_ngrams state."""
-        for _ in range(min(n_tokens, len(self._window))):
-            if self._window:
-                self._window.pop()
+        """Remove the last n tokens and the n-grams they added."""
+        _remove_last(self._tokens, n_tokens)
+        self._seen_ngrams.difference_update(
+            _remove_last(self._new_ngrams, n_tokens))
 
-            self._seen_ngrams.clear()
-        for _ in range(min(n_tokens, len(self._history_log))):
-            if self._history_log:
-                ngram_to_remove = self._history_log.pop()
-                if ngram_to_remove is not None:
-                    self._seen_ngrams.discard(ngram_to_remove)
+    def reset(self) -> None:
+        """Forget all tokens and n-grams."""
+        self._tokens.clear()
+        self._seen_ngrams.clear()
+        self._new_ngrams.clear()
 
     def __repr__(self) -> str:
         """Returns an executable representation of the operator."""
@@ -668,6 +695,9 @@ class LogitThreshold:
         return 0
 
     def backtrack(self, n_tokens: int) -> None:
+        pass
+
+    def reset(self) -> None:
         pass
 
     def __repr__(self) -> str:

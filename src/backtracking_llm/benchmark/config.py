@@ -15,7 +15,7 @@ class GenerationConfig:
         top_k: The number of highest probability vocabulary tokens to keep for
             top-k-filtering.
         backtrack_every_n: The frequency (in tokens) at which the decision
-            operator is called.
+            operator may trigger backtracking.
     """
     max_new_tokens: int = 100
     temperature: float = 1.0

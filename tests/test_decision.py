@@ -246,12 +246,13 @@ class TestProbabilityTrend:
 class TestRepetition:
     """Test suite for the Repetition operator."""
 
-    def test_triggers_backtrack_and_resets(self, base_logits: Tensor,
-                                           base_probabilities: Tensor) -> None:
+    def test_triggers_again_only_after_new_repetitions(
+            self, base_logits: Tensor, base_probabilities: Tensor) -> None:
         op = Repetition(max_repetitions=2)
         assert op(base_logits, base_probabilities, 0, 'a') == 0
         assert op(base_logits, base_probabilities, 0, 'a') == 0
         assert op(base_logits, base_probabilities, 0, 'a') == 3
+        op.backtrack(3)
         assert op(base_logits, base_probabilities, 0, 'a') == 0
 
     def test_resets_on_different_token(self, base_logits: Tensor,
@@ -475,23 +476,9 @@ class TestDunderMethods:
         assert op_c_different in operator_set
 
 
-def test_operator_protocol_has_backtrack_method():
-    assert hasattr(Operator, 'backtrack')
-
-
-class TestProbabilityDropBacktrack:
-
-    def test_backtrack_resets_last_probability(self):
-        op = ProbabilityDrop(max_drop=0.5)
-        logits = torch.tensor([1.0, 2.0, 3.0, 4.0])
-        probs = torch.tensor([0.1, 0.2, 0.3, 0.4])
-
-        op(logits, probs, 3, 'test')
-        assert (op._last_probability is not None and torch.equal(
-            torch.Tensor([op._last_probability]), torch.Tensor([0.4])))
-
-        op.backtrack(1)
-        assert op._last_probability is None
+@pytest.mark.parametrize('method', ['backtrack', 'reset'])
+def test_operator_protocol_has_state_methods(method):
+    assert hasattr(Operator, method)
 
 
 class TestProbabilityTrendBacktrack:
@@ -516,41 +503,51 @@ class TestProbabilityTrendBacktrack:
         assert len(op._history) == 0
 
 
-class TestRepetitionBacktrack:
-
-    def test_backtrack_resets_repeat_state(self):
-
-        op = Repetition(max_repetitions=3)
-        logits = torch.tensor([1.0, 2.0, 3.0, 4.0])
-        probs = torch.tensor([0.1, 0.2, 0.3, 0.4])
-
-        op(logits, probs, 0, 'token')
-        op(logits, probs, 0, 'token')
-        assert op._repeat_count == 2
-        assert op._last_token == 'token'
-
-        op.backtrack(1)
-        assert op._repeat_count == 0
-        assert op._last_token is None
+def feed(op, steps):
+    """Feeds (probability, token) pairs to an operator, returns its results."""
+    return [
+        op(torch.zeros(2), torch.tensor([p, 1.0 - p]), 0, token)
+        for p, token in steps
+    ]
 
 
-class TestNGramOverlapBacktrack:
+KEPT_STEPS = [(0.9, 'a'), (0.8, 'b'), (0.85, 'c'), (0.9, 'a'), (0.8, 'a')]
+REMOVED_STEPS = [(0.1, 'a'), (0.2, 'a'), (0.1, 'x'), (0.3, 'b'), (0.1, 'c')]
+LATER_STEPS = [(0.3, 'a'), (0.9, 'a'), (0.2, 'b'), (0.9, 'c'), (0.9, 'a')]
 
-    def test_backtrack_removes_ngrams(self):
-        op = NGramOverlap(ngram_size=3, backtrack_count=1)
-        logits = torch.tensor([1.0, 2.0, 3.0, 4.0])
-        probs = torch.tensor([0.1, 0.2, 0.3, 0.4])
+STATEFUL_OPERATORS = [
+    lambda: ProbabilityDrop(max_drop=0.5),
+    lambda: ProbabilityTrend(window_size=4, drop_threshold=0.5),
+    lambda: Repetition(max_repetitions=2),
+    lambda: NGramOverlap(ngram_size=3),
+]
 
-        op(logits, probs, 0, 'a')
-        op(logits, probs, 0, 'b')
-        op(logits, probs, 0, 'c')
 
-        assert len(op._seen_ngrams) == 1
+@pytest.mark.parametrize('n_removed', [1, 2, 5])
+@pytest.mark.parametrize('make_operator', STATEFUL_OPERATORS)
+def test_backtrack_restores_state_before_removed_tokens(make_operator,
+                                                        n_removed):
+    expected_op = make_operator()
+    feed(expected_op, KEPT_STEPS)
+    expected = feed(expected_op, LATER_STEPS)
+    assert any(expected)
 
-        op.backtrack(1)
+    op = make_operator()
+    feed(op, KEPT_STEPS + REMOVED_STEPS[:n_removed])
+    op.backtrack(n_removed)
 
-        assert len(op._window) == 2
-        assert len(op._seen_ngrams) == 0
+    assert feed(op, LATER_STEPS) == expected
+
+
+@pytest.mark.parametrize('make_operator', STATEFUL_OPERATORS)
+def test_reset_restores_initial_state(make_operator):
+    steps = KEPT_STEPS + LATER_STEPS
+    op = make_operator()
+    expected = feed(op, steps)
+
+    op.reset()
+
+    assert feed(op, steps) == expected
 
 
 @pytest.mark.parametrize('operator', [
@@ -566,3 +563,4 @@ def test_stateless_operator_backtrack(operator, base_logits, base_probabilities,
     op(base_logits, base_probabilities, base_position, base_token)
 
     assert op.backtrack(2) is None
+    assert op.reset() is None

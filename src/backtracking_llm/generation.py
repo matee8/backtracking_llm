@@ -67,9 +67,11 @@ class GenerationSession:
             tokenizer: Corresponding tokenizer.
             prompt: Initial text to start generation.
             operator: Optional decision function to evaluate after generation.
+                It is reset when the session starts, so it must not be shared
+                by sessions that run at the same time.
             backtrack_every_n: The frequency (in tokens) at which the decision
-                `operator` is called. A value of 1 means it's called for every
-                new token. Must be a positive integer.
+                `operator` may trigger backtracking. It is called for every new
+                token regardless. Must be a positive integer.
             max_new_tokens: Maximum new tokens to generate.
             temperature: Sampling temperature. A value of 0 selects the most
                 likely token at every step.
@@ -116,6 +118,9 @@ class GenerationSession:
         self._backtracks_per_position: Counter[int] = Counter()
 
         self._current_output: Optional[str] = None
+
+        if operator is not None:
+            operator.reset()
 
         logger.info('GenerationSession initialized with prompt: "%s..."',
                     prompt[:50])
@@ -181,12 +186,13 @@ class GenerationSession:
         logger.debug('Sampled token ID: %d', next_token_id)
 
         backtrack_count = 0
-        if (self.operator is not None and
-            (self._generated_token_count + 1) % self.backtrack_every_n == 0):
+        if self.operator is not None:
             token_str = self.tokenizer.decode(next_token_id)
-            backtrack_count = self.operator(top_k_logits.squeeze(0),
+            requested_count = self.operator(top_k_logits.squeeze(0),
                                             top_k_probs.squeeze(0),
                                             int(chosen_index.item()), token_str)
+            if (self._generated_token_count + 1) % self.backtrack_every_n == 0:
+                backtrack_count = requested_count
             if backtrack_count > 0:
                 logger.info('Operator requested backtrack of %d tokens.',
                             backtrack_count)
@@ -365,8 +371,8 @@ class Generator:
                 backtracking should occur.
             max_new_tokens: The maximum number of new tokens to generate.
             backtrack_every_n: The frequency (in tokens) at which the decision
-                `operator` is called. A value of 1 means it's called for every
-                new token. Must be a positive integer.
+                `operator` may trigger backtracking. It is called for every new
+                token regardless. Must be a positive integer.
             temperature: The value used to modulate the next token
                 probabilities. A value of 0 selects the most likely token at
                 every step.

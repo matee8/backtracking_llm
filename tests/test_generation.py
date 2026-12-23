@@ -113,6 +113,7 @@ def test_generate_uses_kv_cache(mock_model, mock_tokenizer):
 
 
 def test_generate_applies_backtracking(mock_model, mock_tokenizer):
+    mock_tokenizer.eos_token_id = None
     mock_model.return_value.logits = torch.full((1, 1, 10), -10.0)
     mock_model.return_value.logits[0, 0, 5] = 10.0
     mock_model.return_value.past_key_values.get_seq_length.return_value = 10
@@ -676,3 +677,36 @@ def test_generate_terminates_with_aggressive_operator(tiny_model,
                        max_backtracks_per_position=2)
 
     assert mock_tokenizer.decode.call_args[0][0].shape[0] == 10
+
+
+def test_generate_resets_operator_between_generations(tiny_model,
+                                                      mock_tokenizer):
+    mock_tokenizer.eos_token_id = -1
+    mock_tokenizer.decode.side_effect = lambda ids, **_: str(ids)
+    generator = Generator(tiny_model, mock_tokenizer)
+    operator = NGramOverlap(2)
+
+    outputs = [
+        generator.generate('prompt',
+                           operator=operator,
+                           max_new_tokens=15,
+                           temperature=0.0) for _ in range(2)
+    ]
+
+    assert outputs[0] == outputs[1]
+
+
+def test_operator_sees_every_token_but_acts_on_every_nth(
+        tiny_model, mock_tokenizer):
+    mock_tokenizer.eos_token_id = -1
+    operator = Mock(spec=Operator, return_value=1)
+    session = GenerationSession(tiny_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                operator=operator,
+                                backtrack_every_n=3)
+
+    requests = [session.step().backtrack_count for _ in range(6)]
+
+    assert operator.call_count == 6
+    assert requests == [0, 0, 1, 0, 0, 1]

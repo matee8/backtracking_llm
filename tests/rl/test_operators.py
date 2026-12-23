@@ -2,6 +2,7 @@
 
 import tempfile
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -114,3 +115,27 @@ def test_rl_policy_operator_backtrack():
         operator.backtrack(0)
         operator.backtrack(5)
         operator.backtrack(-1)
+
+
+def test_rl_policy_operator_backtrack_and_reset_restore_observation(tmp_path):
+    policy_path = tmp_path / 'policy.zip'
+    PPO('MlpPolicy', DummyBacktrackEnv(), n_steps=16).save(policy_path)
+    operator = RlPolicyOperator(policy_path)
+    operator.model = MagicMock()
+    operator.model.predict.return_value = (0, None)
+    probabilities = torch.tensor([0.6, 0.4])
+
+    def feed(tokens):
+        for token in tokens:
+            operator(probabilities, probabilities, 0, token)
+        return operator.model.predict.call_args.args[0]
+
+    expected = feed('aabbcd')
+    feed('xyzxyz')
+    operator.backtrack(7)
+    after_backtrack = feed('d')
+    operator.reset()
+    after_reset = feed('aabbcd')
+
+    np.testing.assert_array_equal(after_backtrack, expected)
+    np.testing.assert_array_equal(after_reset, expected)

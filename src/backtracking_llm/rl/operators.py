@@ -6,8 +6,8 @@ trained RL agents with the existing generation pipeline.
 """
 
 import logging
-from collections import deque
 from pathlib import Path
+from typing import List
 
 from stable_baselines3 import PPO
 from torch import Tensor
@@ -65,8 +65,7 @@ class RlPolicyOperator:
         self.action_space_size = action_space_size
 
         self.max_seq_length = max_seq_length
-        self._step_count = 0
-        self._history: deque[str] = deque(maxlen=5)
+        self._tokens: List[str] = []
 
         self.policy_path = policy_path
 
@@ -93,14 +92,13 @@ class RlPolicyOperator:
         Raises:
             ValueError: If observation construction fails.
         """
-        self._step_count += 1
-        self._history.append(token)
+        self._tokens.append(token)
 
         observation = features.compute_observation(
             probabilities=probabilities,
-            step_count=self._step_count,
+            step_count=len(self._tokens),
             max_seq_length=self.max_seq_length,
-            history=self._history)
+            history=self._tokens[-5:])
 
         action, _ = self.model.predict(observation, deterministic=True)
         backtrack_count = int(action)
@@ -110,14 +108,16 @@ class RlPolicyOperator:
     def backtrack(self, n_tokens: int) -> None:
         """Handle backtracking events.
 
-        Updates the internal step count and history buffer.
+        Removes the last tokens from the internal history.
 
         Args:
             n_tokens: Number of tokens removed from the generation.
         """
-        self._step_count = max(0, self._step_count - n_tokens)
-        for _ in range(min(n_tokens, len(self._history))):
-            self._history.pop()
+        del self._tokens[max(0, len(self._tokens) - n_tokens):]
+
+    def reset(self) -> None:
+        """Forgets all tokens before a new generation starts."""
+        self._tokens.clear()
 
     def __repr__(self) -> str:
         """Returns a string representation of the operator."""

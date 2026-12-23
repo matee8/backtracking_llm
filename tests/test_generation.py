@@ -47,6 +47,7 @@ def mock_tokenizer():
 @pytest.fixture(scope='module')
 def tiny_model():
     torch.manual_seed(0)
+    # pylint: disable-next=unexpected-keyword-arg
     config = LlamaConfig(vocab_size=32,
                          hidden_size=16,
                          intermediate_size=32,

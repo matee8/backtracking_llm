@@ -64,7 +64,7 @@ This is managed by two primary components:
 
 ## Installation
 
-This library requires Python 3.9+.
+This library requires Python 3.11+.
 
 ### Standard Installation
 

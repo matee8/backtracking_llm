@@ -21,4 +21,4 @@ jobs:
     - name: Run pytest
       run: pytest
     - name: Run yapf
-      run: yapf -r src tests
+      run: yapf -dr src tests

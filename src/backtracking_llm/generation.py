@@ -1,9 +1,10 @@
 """Defines the core generation logic with backtracking capabilities."""
 
+import copy
 import dataclasses
 import logging
-from collections import Counter, defaultdict
-from typing import DefaultDict, List, Optional, Set
+from collections import Counter, defaultdict, deque
+from typing import DefaultDict, List, Optional, Sequence, Set, Tuple
 
 import torch
 from torch import Tensor
@@ -11,7 +12,7 @@ from torch.nn import functional as F
 from transformers import (AutoModelForCausalLM, AutoTokenizer, PreTrainedModel,
                           PreTrainedTokenizer)
 
-from backtracking_llm.cache import RollbackCache
+from backtracking_llm.cache import BatchCache, RollbackCache
 from backtracking_llm.decision import Operator
 
 logger = logging.getLogger(__name__)
@@ -215,6 +216,40 @@ class GenerationSession:
 
         logger.debug('Backtrack complete. New sequence length: %d',
                      self._input_ids.shape[1])
+
+    def generate_until_cached(self) -> Optional[RollbackCache]:
+        """Generates at least one token and hands over the cache.
+
+        Used to move the session into a batch, where `advance` continues it.
+
+        Returns:
+            A cache of every token except the newest, or None if generation is
+            done.
+        """
+        while not self._done:
+            result = self.step()
+            if result.backtrack_count > 0:
+                self.backtrack(result.backtrack_count)
+            if self._cache is not None and not self._done:
+                cache, self._cache = self._cache, None
+                return cache
+        return None
+
+    def advance(self, next_token_logits: Tensor) -> int:
+        """Generates one token from logits that a batch computed.
+
+        Args:
+            next_token_logits: The logits of the next token, of shape
+                (1, vocab_size).
+
+        Returns:
+            The number of tokens that backtracking removed.
+        """
+        result = self._append_token(next_token_logits)
+        length = self._input_ids.shape[1]
+        if result.backtrack_count > 0:
+            self.backtrack(result.backtrack_count)
+        return length - self._input_ids.shape[1]
 
     def get_decoded_text(self) -> str:
         """Get the currently generated text (excluding prompt)."""
@@ -472,6 +507,83 @@ class Generator:
 
         return session.get_decoded_text()
 
+    @torch.inference_mode()
+    def generate_batch(self,
+                       prompts: Sequence[str],
+                       batch_size: int,
+                       operator: Optional[Operator] = None,
+                       **generation_kwargs) -> List[str]:
+        """Generates text from several prompts at the same time.
+
+        Every prompt backtracks and stops independently. When one is finished,
+        the next one takes its place in the batch. Batching changes rounding, so
+        a model in half precision may choose differently between tokens that are
+        almost equally likely.
+
+        Args:
+            prompts: The texts to start generation from.
+            batch_size: The maximum number of prompts to process at the same
+                time. Must be a positive integer.
+            operator: The decision function to be called to determine if
+                backtracking should occur. Every prompt uses its own copy.
+            **generation_kwargs: Additional keyword arguments of `generate`.
+
+        Returns:
+            The generated texts, without the prompts, in the order of `prompts`.
+
+        Raises:
+            ValueError: If `batch_size` is not a positive integer, if `generate`
+                rejects an argument, or if the model does not support batches.
+        """
+        if batch_size < 1:
+            raise ValueError('`batch_size` must be a positive integer')
+
+        outputs = [''] * len(prompts)
+        waiting = deque(enumerate(prompts))
+        operators = [copy.deepcopy(operator) for _ in range(batch_size)]
+        restarting: List[Tuple[int, GenerationSession]] = []
+        rows: List[Tuple[int, GenerationSession]] = []
+        cache = BatchCache()
+
+        while True:
+            while restarting or (waiting and len(rows) < batch_size):
+                if restarting:
+                    index, session = restarting.pop()
+                else:
+                    index, prompt = waiting.popleft()
+                    session = GenerationSession(self.model,
+                                                self.tokenizer,
+                                                prompt,
+                                                operator=operators.pop(),
+                                                **generation_kwargs)
+                row_cache = session.generate_until_cached()
+                if row_cache is None:
+                    outputs[index] = session.get_decoded_text()
+                    operators.append(session.operator)
+                else:
+                    cache.add_row(row_cache)
+                    rows.append((index, session))
+
+            if not rows:
+                return outputs
+
+            logits = self._compute_batch_logits(rows, cache)
+
+            kept = []
+            for i, (index, session) in enumerate(rows):
+                n_removed = session.advance(logits[i:i + 1])
+                if session.done:
+                    outputs[index] = session.get_decoded_text()
+                    operators.append(session.operator)
+                elif n_removed and not cache.rollback(i, n_removed):
+                    restarting.append((index, session))
+                else:
+                    kept.append(i)
+
+            if len(kept) < len(rows):
+                cache.keep_rows(kept)
+                rows = [rows[i] for i in kept]
+
     def __repr__(self) -> str:
         """Returns a developer-friendly representation of the Generator."""
         try:
@@ -486,6 +598,24 @@ class Generator:
         return f"<Generator model='{model_name}', tokenizer='{tokenizer_name}'>"
 
     __call__ = generate
+
+    def _compute_batch_logits(self, rows: List[Tuple[int, GenerationSession]],
+                              cache: BatchCache) -> Tensor:
+        """Runs the model on the newest token of every row.
+
+        Returns:
+            The logits of the next tokens, of shape (len(rows), vocab_size).
+        """
+        device = self.model.device
+        outputs = self.model(input_ids=torch.cat(
+            [session.token_ids[:, -1:] for _, session in rows]),
+                             attention_mask=cache.attention_mask().to(device),
+                             position_ids=torch.tensor(cache.lengths,
+                                                       device=device)[:, None],
+                             past_key_values=cache,
+                             use_cache=True)
+        cache.save()
+        return outputs.logits[:, -1, :]
 
     @classmethod
     def from_pretrained(cls, model_name_or_path: str, **model_kwargs):

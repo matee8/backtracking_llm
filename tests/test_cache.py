@@ -12,7 +12,8 @@ from transformers import (AutoModelForCausalLM, Gemma4TextConfig, Lfm2Config,
                           LlamaConfig, MistralConfig, Qwen3_5TextConfig)
 
 from backtracking_llm import cache as cache_lib
-from backtracking_llm.generation import GenerationSession
+from backtracking_llm.decision import NGramOverlap, ProbabilityThreshold
+from backtracking_llm.generation import GenerationSession, Generator
 
 PROMPT_IDS = (1, 2, 3, 4, 5, 6)
 
@@ -170,3 +171,112 @@ def test_rollback_fails_for_layers_it_cannot_restore(monkeypatch):
     monkeypatch.setattr(cache, 'layers', [MagicMock()])
 
     assert not cache.rollback(2)
+
+
+PROMPTS = [
+    '1 2 3 4 5 6', '7', '8 9', '3 1 4 1 5 9 2 6 5 3 5 8', '10 11', '7 7 7'
+]
+
+
+@pytest.fixture
+def generator(model):
+    """Uses prompts and outputs that are lists of token IDs."""
+
+    def tokenize(text, **_):
+        inputs = MagicMock()
+        inputs.to.return_value.input_ids = torch.tensor(
+            [[int(token_id) for token_id in text.split()]])
+        return inputs
+
+    tokenizer = MagicMock(side_effect=tokenize, eos_token_id=None)
+    tokenizer.decode.side_effect = lambda ids, **_: ' '.join(
+        str(int(token_id)) for token_id in torch.as_tensor(ids).view(-1))
+    return Generator(model, tokenizer)
+
+
+@pytest.mark.parametrize('batch_size, max_snapshots', [(3, 16), (3, 2),
+                                                       (10, 16)])
+@pytest.mark.parametrize('operator', [
+    ProbabilityThreshold(0.3, backtrack_count=1),
+    ProbabilityThreshold(0.2, backtrack_count=4),
+    NGramOverlap(2, backtrack_count=3),
+],
+                         ids=str)
+def test_batch_matches_single_generation(monkeypatch, generator, operator,
+                                         batch_size, max_snapshots):
+    monkeypatch.setattr(cache_lib, 'MAX_SNAPSHOTS', max_snapshots)
+    settings = {
+        'operator': operator,
+        'temperature': 0.0,
+        'max_new_tokens': 25,
+        'stop_sequences': [' 3', ' 17'],
+    }
+    expected = [generator.generate(prompt, **settings) for prompt in PROMPTS]
+
+    outputs = generator.generate_batch(PROMPTS, batch_size, **settings)
+
+    assert outputs == expected
+
+
+def test_batch_processes_prompts_together(generator):
+    batch_sizes = []
+    hook = generator.model.register_forward_pre_hook(
+        lambda _, args, kwargs: batch_sizes.append(kwargs['input_ids'].shape[0]
+                                                  ),
+        with_kwargs=True)
+
+    generator.generate_batch(PROMPTS[:3], batch_size=3, max_new_tokens=5)
+    hook.remove()
+
+    assert batch_sizes == [1, 1, 1, 3, 3, 3, 3]
+
+
+def test_batch_does_not_process_kept_tokens_again(generator):
+    lengths = []
+    hook = generator.model.register_forward_pre_hook(
+        lambda _, args, kwargs: lengths.append(kwargs['input_ids'].shape),
+        with_kwargs=True)
+
+    generator.generate_batch(PROMPTS[:2],
+                             batch_size=2,
+                             operator=BacktrackOnce(at_token=6, n_tokens=3),
+                             max_new_tokens=8)
+    hook.remove()
+
+    assert lengths == [(1, 6), (1, 1)] + [(2, 1)] * 10
+
+
+class BacktrackOnce:
+    """Requests one backtrack after a number of tokens."""
+
+    def __init__(self, at_token, n_tokens):
+        self.at_token = at_token
+        self.n_tokens = n_tokens
+        self.n_calls = 0
+
+    def __call__(self, logits, probabilities, position, token):
+        self.n_calls += 1
+        return self.n_tokens if self.n_calls == self.at_token else 0
+
+    def backtrack(self, n_tokens):
+        pass
+
+    def reset(self):
+        self.n_calls = 0
+
+
+def test_batch_without_prompts_returns_nothing(generator):
+    assert not generator.generate_batch([], batch_size=2)
+
+
+def test_batch_raises_for_invalid_batch_size(generator):
+    with pytest.raises(ValueError, match='`batch_size` must be'):
+        generator.generate_batch(PROMPTS, batch_size=0)
+
+
+def test_batch_raises_for_layers_it_cannot_restore(monkeypatch, generator):
+    monkeypatch.setattr(cache_lib.RollbackCache, '_can_restore_layers',
+                        lambda _: False)
+
+    with pytest.raises(ValueError, match='does not support batches'):
+        generator.generate_batch(PROMPTS, batch_size=2)

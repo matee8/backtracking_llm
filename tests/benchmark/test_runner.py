@@ -69,8 +69,7 @@ class TestBenchmarkRunner:
                                                     mock_from_pretrained):
         config = BenchmarkingConfig(model_name_or_path='test',
                                     evaluation=EvaluationConfig(
-                                        tasks=['task'],
-                                        output_dir='/tmp/results'))
+                                        tasks=['task'], output_dir='results'))
 
         mock_evaluator_instance = mock_evaluator_cls.return_value
         mock_evaluator_instance.run.return_value = {
@@ -96,7 +95,7 @@ class TestBenchmarkRunner:
                     'task': {
                         'acc,none': 0.5
                     }
-                }}, Path('/tmp/results/baseline_results.json'))
+                }}, Path('results/baseline_results.json'))
 
     @patch('backtracking_llm.benchmark.runner.HyperparameterOptimizer')
     def test_run_hpo_calls_optimizer_correctly(self, mock_optimizer_cls,
@@ -125,7 +124,13 @@ class TestBenchmarkRunner:
                 eval_config=config.evaluation,
                 gen_config=config.generation,
                 generator=runner.generator,
-                operator_name='TestOp')
+                operator_name='TestOp',
+                run_settings={
+                    'model': 'test',
+                    'model_kwargs': {},
+                    'batch_size': 1,
+                    'seed': 0
+                })
             mock_optimizer_instance.optimize.assert_called_once()
 
             expected_results = {

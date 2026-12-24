@@ -3,7 +3,6 @@
 import dataclasses
 from unittest.mock import MagicMock, patch
 
-import datasets
 import pytest
 
 from backtracking_llm.benchmark.config import EvaluationConfig, GenerationConfig
@@ -109,42 +108,6 @@ class TestEvaluator:
         mock_simple_evaluate.assert_called_once()
 
 
-def arithmetic_task():
-    """Builds an lm-eval task that needs no download and asks for greedy
-    decoding, like the real AIME and MMLU-Pro tasks.
-    """
-
-    def load(**_):
-        return {
-            'test':
-                datasets.Dataset.from_list([{
-                    'question': '1 + 1 =',
-                    'answer': '2'
-                }, {
-                    'question': '1 + 2 =',
-                    'answer': '3'
-                }])
-        }
-
-    return {
-        'task': 'arithmetic',
-        'custom_dataset': load,
-        'output_type': 'generate_until',
-        'test_split': 'test',
-        'doc_to_text': '{{question}}',
-        'doc_to_target': '{{answer}}',
-        'generation_kwargs': {
-            'until': ['Question:'],
-            'do_sample': False,
-            'temperature': 0.0,
-            'max_gen_toks': 2048
-        },
-        'metric_list': [{
-            'metric': 'exact_match'
-        }]
-    }
-
-
 @pytest.mark.parametrize('gen_config', [
     GenerationConfig(max_new_tokens=50,
                      temperature=0.7,
@@ -155,26 +118,28 @@ def arithmetic_task():
     GenerationConfig(temperature=0.0),
 ])
 def test_every_generation_setting_reaches_generator(mock_generator: MagicMock,
+                                                    arithmetic_task,
                                                     gen_config):
-    mock_generator.generate.return_value = '2'
     operator = Never()
 
-    results = Evaluator(EvaluationConfig(tasks=[arithmetic_task()])).run(
-        mock_generator, gen_config, operator)
+    results = Evaluator(
+        EvaluationConfig(tasks=[arithmetic_task], batch_size=8,
+                         seed=3)).run(mock_generator, gen_config, operator)
 
-    assert results['results']['arithmetic']['exact_match,none'] == 0.5
-    assert mock_generator.generate.call_count == 2
-    for call in mock_generator.generate.call_args_list:
-        settings = dict(call.kwargs)
-        assert settings.pop('prompt') in ('1 + 1 =', '1 + 2 =')
-        assert settings.pop('operator') is operator
-        assert settings.pop('stop_sequences') == ['Question:']
-        assert settings.pop('think_end_token') is None
-        assert settings == dataclasses.asdict(gen_config)
+    mock_generator.stream_batch.assert_called_once()
+    settings = dict(mock_generator.stream_batch.call_args.kwargs)
+    assert len(set(settings.pop('seeds'))) == 4
+    assert settings.pop('operator') is operator
+    assert settings.pop('batch_size') == 8
+    assert settings.pop('stop_sequences') == ['Question:']
+    assert settings.pop('think_end_token') is None
+    assert settings == dataclasses.asdict(gen_config)
+    assert results['config']['batch_size'] == 8
+    assert results['config']['torch_seed'] == 3
 
 
-def test_chat_template_and_thinking_are_applied(mock_generator: MagicMock):
-    mock_generator.generate.return_value = '2'
+def test_chat_template_and_thinking_are_applied(mock_generator: MagicMock,
+                                                arithmetic_task):
 
     def apply_chat_template(messages, enable_thinking, **_):
         question = messages[-1]['content']
@@ -184,15 +149,19 @@ def test_chat_template_and_thinking_are_applied(mock_generator: MagicMock):
         apply_chat_template)
     mock_generator.tokenizer.chat_template = 'template'
     mock_generator.tokenizer.name_or_path = 'tokenizer'
-    eval_config = EvaluationConfig(tasks=[arithmetic_task()],
+    eval_config = EvaluationConfig(tasks=[arithmetic_task],
                                    apply_chat_template=True,
                                    enable_thinking=True,
                                    think_end_token='</think>')
 
     Evaluator(eval_config).run(mock_generator, GenerationConfig())
 
-    calls = [call.kwargs for call in mock_generator.generate.call_args_list]
-    assert [call['prompt'] for call in calls] == [
-        '<user>1 + 1 =<thinking=True>', '<user>1 + 2 =<thinking=True>'
+    prompts = mock_generator.stream_batch.call_args.args[0]
+    settings = mock_generator.stream_batch.call_args.kwargs
+    assert prompts == [
+        f'<user>{question}<thinking=True>' for question in ('1 + 1 =',
+                                                            '1 + 2 =',
+                                                            '1 + 3 =',
+                                                            '1 + 4 =')
     ]
-    assert all(call['think_end_token'] == '</think>' for call in calls)
+    assert settings['think_end_token'] == '</think>'

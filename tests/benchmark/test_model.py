@@ -1,11 +1,12 @@
 # pylint: disable=missing-module-docstring
 
-from unittest.mock import MagicMock, call
+from unittest.mock import ANY, MagicMock, call
 
 import pytest
 from lm_eval.api.instance import Instance
 
 from backtracking_llm.benchmark.model import BacktrackingLM
+from backtracking_llm.benchmark.responses import ResponseLog
 from backtracking_llm.decision import Never
 
 # pylint: disable=redefined-outer-name
@@ -53,16 +54,20 @@ class TestBacktrackingLM:
         ])
 
         assert results == [' a generated response.', ' a generated response.']
-        assert mock_generator.generate.call_args_list == [
-            call(prompt='prompt1',
+        assert mock_generator.stream_batch.call_args_list == [
+            call(['prompt1'],
                  operator=operator,
+                 batch_size=1,
+                 seeds=[ANY],
                  max_new_tokens=100,
                  stop_sequences=['stop1'],
                  think_end_token=None,
                  temperature=0.7,
                  top_p=0.9),
-            call(prompt='prompt2',
+            call(['prompt2'],
                  operator=operator,
+                 batch_size=1,
+                 seeds=[ANY],
                  max_new_tokens=50,
                  stop_sequences=[],
                  think_end_token=None,
@@ -75,13 +80,13 @@ class TestBacktrackingLM:
 
         model.generate_until([make_request('prompt', {'until': 'Question:'})])
 
-        assert mock_generator.generate.call_args.kwargs['stop_sequences'] == [
-            'Question:'
-        ]
+        assert mock_generator.stream_batch.call_args.kwargs[
+            'stop_sequences'] == ['Question:']
 
     def test_generate_until_removes_stop_sequence(self,
                                                   mock_generator: MagicMock):
-        mock_generator.generate.return_value = 'The answer is 2. Question:'
+        mock_generator.stream_batch.side_effect = lambda *_, **__: iter([(
+            0, 'The answer is 2. Question:')])
         model = BacktrackingLM(generator=mock_generator)
 
         results = model.generate_until(
@@ -99,7 +104,7 @@ class TestBacktrackingLM:
 
         model.generate_until([make_request('prompt', {'until': []})])
 
-        think_end_token = mock_generator.generate.call_args.kwargs[
+        think_end_token = mock_generator.stream_batch.call_args.kwargs[
             'think_end_token']
         assert think_end_token == expected
 
@@ -116,12 +121,52 @@ class TestBacktrackingLM:
         model = BacktrackingLM(generator=mock_generator)
         results = model.generate_until([])
         assert not results
-        mock_generator.generate.assert_not_called()
+        mock_generator.stream_batch.assert_not_called()
 
     def test_generate_until_does_not_hide_generation_errors(
             self, mock_generator: MagicMock):
-        mock_generator.generate.side_effect = RuntimeError('out of memory')
+        mock_generator.stream_batch.side_effect = RuntimeError('out of memory')
         model = BacktrackingLM(generator=mock_generator)
 
         with pytest.raises(RuntimeError, match='out of memory'):
             model.generate_until([make_request('prompt', {'until': None})])
+
+    def test_seeds_do_not_depend_on_other_requests(self,
+                                                   mock_generator: MagicMock):
+
+        def get_seeds(seed, prompts):
+            model = BacktrackingLM(generator=mock_generator, seed=seed)
+            model.generate_until(
+                [make_request(prompt, {'until': []}) for prompt in prompts])
+            return mock_generator.stream_batch.call_args.kwargs['seeds']
+
+        a, b, repeated_a = get_seeds(0, ['a', 'b', 'a'])
+
+        assert len({a, b, repeated_a}) == 3
+        assert get_seeds(0, ['b', 'a']) == [b, a]
+        assert not {a, b} & set(get_seeds(1, ['a', 'b']))
+
+    def test_logged_responses_are_not_generated_again(self,
+                                                      mock_generator: MagicMock,
+                                                      tmp_path):
+
+        def generate(prompts, **settings):
+            model = BacktrackingLM(generator=mock_generator,
+                                   response_log=ResponseLog(
+                                       tmp_path / 'log.jsonl', {}))
+            return model.generate_until([
+                make_request(prompt, {
+                    'until': [],
+                    **settings
+                }) for prompt in prompts
+            ])
+
+        generate(['a', 'b'])
+        mock_generator.stream_batch.side_effect = lambda *_, **__: iter([(
+            0, 'new')])
+
+        assert generate(['a', 'c', 'b']) == [
+            ' a generated response.', 'new', ' a generated response.'
+        ]
+        assert mock_generator.stream_batch.call_args.args == (['c'],)
+        assert generate(['a'], max_gen_toks=7) == ['new']

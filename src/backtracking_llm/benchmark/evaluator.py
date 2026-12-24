@@ -7,6 +7,7 @@ import lm_eval
 
 from backtracking_llm.benchmark.config import EvaluationConfig, GenerationConfig
 from backtracking_llm.benchmark.model import BacktrackingLM
+from backtracking_llm.benchmark.responses import ResponseLog
 from backtracking_llm.decision import Operator
 from backtracking_llm.generation import Generator
 
@@ -23,7 +24,8 @@ class Evaluator:
     def run(self,
             generator: Generator,
             generation_config: GenerationConfig,
-            operator: Optional[Operator] = None) -> Dict[str, Any]:
+            operator: Optional[Operator] = None,
+            response_log: Optional[ResponseLog] = None) -> Dict[str, Any]:
         """Executes a single evaluation run.
 
         Args:
@@ -31,6 +33,8 @@ class Evaluator:
             generation_config: The parameters for text generation.
             operator: The decision operator to use. If None, a baseline run
                 without backtracking is performed.
+            response_log: Where to save finished responses. Requests that it
+                already contains are not generated again.
 
         Returns:
             A dictionary containing the full evaluation results from lm-eval.
@@ -39,6 +43,9 @@ class Evaluator:
 
         lm = BacktrackingLM(generator=generator,
                             operator=operator,
+                            seed=self.config.seed,
+                            response_log=response_log,
+                            batch_size=self.config.batch_size,
                             enable_thinking=self.config.enable_thinking,
                             think_end_token=self.config.think_end_token)
 
@@ -65,6 +72,10 @@ class Evaluator:
             limit=self.config.limit,
             num_fewshot=self.config.num_fewshot,
             apply_chat_template=self.config.apply_chat_template,
+            batch_size=self.config.batch_size,
+            random_seed=self.config.seed,
+            numpy_random_seed=self.config.seed,
+            torch_random_seed=self.config.seed,
             confirm_run_unsafe_code=True,
             gen_kwargs=gen_kwargs)
 

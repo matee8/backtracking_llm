@@ -4,7 +4,7 @@ import copy
 import dataclasses
 import logging
 from collections import Counter, defaultdict, deque
-from typing import DefaultDict, List, Optional, Sequence, Set, Tuple
+from typing import DefaultDict, Iterator, List, Optional, Sequence, Set, Tuple
 
 import torch
 from torch import Tensor
@@ -64,7 +64,8 @@ class GenerationSession:
                  stop_sequences: Optional[List[str]] = None,
                  max_backtracks_per_position: int = 5,
                  top_p: float = 1.0,
-                 think_end_token: Optional[str] = None) -> None:
+                 think_end_token: Optional[str] = None,
+                 seed: Optional[int] = None) -> None:
         """Initialize a generation session.
 
         Args:
@@ -92,6 +93,8 @@ class GenerationSession:
             think_end_token: The token with which the model ends its thinking,
                 such as `</think>`. If given, stop sequences only apply after
                 it, and the text before it is left out of the result.
+            seed: The seed for choosing tokens. If None, PyTorch's global random
+                state is used.
 
         Raises:
             ValueError: If `backtrack_every_n` or `max_backtracks_per_position`
@@ -126,6 +129,10 @@ class GenerationSession:
         self.max_backtracks_per_position = max_backtracks_per_position
         self._eos_token_ids = self._collect_eos_token_ids()
         self._think_end_token_id = self._get_token_id(think_end_token)
+        self._random_state: Optional[torch.Generator] = None
+        if seed is not None:
+            self._random_state = torch.Generator(model.device)
+            self._random_state.manual_seed(seed)
 
         self._input_ids = self._tokenize(prompt)
         self.prompt_length = self._input_ids.shape[1]
@@ -330,7 +337,8 @@ class GenerationSession:
 
         if self.temperature > 0:
             chosen_index = torch.multinomial(self._filter_top_p(top_k_probs),
-                                             num_samples=1)
+                                             num_samples=1,
+                                             generator=self._random_state)
         else:
             chosen_index = top_k_probs.argmax(dim=-1, keepdim=True)
         next_token_id = top_k_indices[0, chosen_index].item()
@@ -492,7 +500,8 @@ class Generator:
                  stop_sequences: Optional[List[str]] = None,
                  max_backtracks_per_position: int = 5,
                  top_p: float = 1.0,
-                 think_end_token: Optional[str] = None) -> str:
+                 think_end_token: Optional[str] = None,
+                 seed: Optional[int] = None) -> str:
         """Generates text from a prompt using the backtracking strategy.
 
         Args:
@@ -520,6 +529,8 @@ class Generator:
             think_end_token: The token with which the model ends its thinking,
                 such as `</think>`. If given, stop sequences only apply after
                 it, and the text before it is left out of the result.
+            seed: The seed for choosing tokens. If None, PyTorch's global random
+                state is used.
 
         Returns:
             The generated text, without the prompt.
@@ -542,7 +553,8 @@ class Generator:
             backtrack_every_n=backtrack_every_n,
             max_backtracks_per_position=max_backtracks_per_position,
             top_p=top_p,
-            think_end_token=think_end_token)
+            think_end_token=think_end_token,
+            seed=seed)
 
         while not session.done:
             result = session.step()
@@ -556,6 +568,7 @@ class Generator:
                        prompts: Sequence[str],
                        batch_size: int,
                        operator: Optional[Operator] = None,
+                       seeds: Optional[Sequence[int]] = None,
                        **generation_kwargs) -> List[str]:
         """Generates text from several prompts at the same time.
 
@@ -570,20 +583,46 @@ class Generator:
                 time. Must be a positive integer.
             operator: The decision function to be called to determine if
                 backtracking should occur. Every prompt uses its own copy.
+            seeds: One seed for each prompt. If None, PyTorch's global random
+                state is used.
             **generation_kwargs: Additional keyword arguments of `generate`.
 
         Returns:
             The generated texts, without the prompts, in the order of `prompts`.
 
         Raises:
-            ValueError: If `batch_size` is not a positive integer, if `generate`
-                rejects an argument, or if the model does not support batches.
+            ValueError: If `batch_size` is not a positive integer, if `seeds`
+                and `prompts` differ in length, if `generate` rejects an
+                argument, or if the model does not support batches.
+        """
+        outputs = [''] * len(prompts)
+        for index, text in self.stream_batch(prompts, batch_size, operator,
+                                             seeds, **generation_kwargs):
+            outputs[index] = text
+        return outputs
+
+    @torch.inference_mode()
+    def stream_batch(self,
+                     prompts: Sequence[str],
+                     batch_size: int,
+                     operator: Optional[Operator] = None,
+                     seeds: Optional[Sequence[int]] = None,
+                     **generation_kwargs) -> Iterator[Tuple[int, str]]:
+        """Works like `generate_batch`, but yields each text once finished.
+
+        Takes the same arguments and raises the same errors.
+
+        Yields:
+            The index of a prompt and the text generated from it.
         """
         if batch_size < 1:
             raise ValueError('`batch_size` must be a positive integer')
+        if seeds is None:
+            seeds = [None] * len(prompts)
+        elif len(seeds) != len(prompts):
+            raise ValueError('`seeds` must contain one seed for each prompt')
 
-        outputs = [''] * len(prompts)
-        waiting = deque(enumerate(prompts))
+        waiting = deque(enumerate(zip(prompts, seeds)))
         operators = [copy.deepcopy(operator) for _ in range(batch_size)]
         restarting: List[Tuple[int, GenerationSession]] = []
         rows: List[Tuple[int, GenerationSession]] = []
@@ -594,22 +633,23 @@ class Generator:
                 if restarting:
                     index, session = restarting.pop()
                 else:
-                    index, prompt = waiting.popleft()
+                    index, (prompt, seed) = waiting.popleft()
                     session = GenerationSession(self.model,
                                                 self.tokenizer,
                                                 prompt,
                                                 operator=operators.pop(),
+                                                seed=seed,
                                                 **generation_kwargs)
                 row_cache = session.generate_until_cached()
                 if row_cache is None:
-                    outputs[index] = session.get_decoded_text()
                     operators.append(session.operator)
+                    yield index, session.get_decoded_text()
                 else:
                     cache.add_row(row_cache)
                     rows.append((index, session))
 
             if not rows:
-                return outputs
+                return
 
             logits = self._compute_batch_logits(rows, cache)
 
@@ -617,8 +657,8 @@ class Generator:
             for i, (index, session) in enumerate(rows):
                 n_removed = session.advance(logits[i:i + 1])
                 if session.done:
-                    outputs[index] = session.get_decoded_text()
                     operators.append(session.operator)
+                    yield index, session.get_decoded_text()
                 elif n_removed and not cache.rollback(i, n_removed):
                     restarting.append((index, session))
                 else:

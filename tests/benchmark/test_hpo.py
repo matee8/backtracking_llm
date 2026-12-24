@@ -1,6 +1,6 @@
 # pylint: disable=missing-module-docstring
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 from optuna import Trial
@@ -26,7 +26,7 @@ class TestHyperparameterOptimizer:
         eval_config = EvaluationConfig(tasks=['task'])
         optimizer = HyperparameterOptimizer(hpo_config, eval_config,
                                             MagicMock(), MagicMock(),
-                                            'ProbabilityThreshold')
+                                            'ProbabilityThreshold', {})
 
         assert optimizer._operator_cls is ProbabilityThreshold
         mock_evaluator_cls.assert_called_once_with(eval_config)
@@ -36,7 +36,7 @@ class TestHyperparameterOptimizer:
         with pytest.raises(ValueError,
                            match="'InvalidOperator' is not a valid"):
             HyperparameterOptimizer(MagicMock(), MagicMock(), MagicMock(),
-                                    MagicMock(), 'InvalidOperator')
+                                    MagicMock(), 'InvalidOperator', {})
 
     def test_optimize_runs_study(self, mock_evaluator_cls, mock_create_study):
         mock_study = MagicMock()
@@ -45,11 +45,12 @@ class TestHyperparameterOptimizer:
         optimizer = HyperparameterOptimizer(hpo_config,
                                             EvaluationConfig(tasks=['task']),
                                             MagicMock(), MagicMock(),
-                                            'ProbabilityThreshold')
+                                            'ProbabilityThreshold', {})
 
         result_study = optimizer.optimize()
 
-        mock_create_study.assert_called_once_with(direction='maximize')
+        mock_create_study.assert_called_once_with(direction='maximize',
+                                                  sampler=ANY)
         mock_study.optimize.assert_called_once_with(optimizer._objective,
                                                     n_trials=10,
                                                     show_progress_bar=True)
@@ -71,7 +72,8 @@ class TestHyperparameterOptimizer:
         gen_config = MagicMock(spec=GenerationConfig)
         generator = MagicMock(spec=Generator)
         optimizer = HyperparameterOptimizer(hpo_config, eval_config, gen_config,
-                                            generator, 'ProbabilityThreshold')
+                                            generator, 'ProbabilityThreshold',
+                                            {})
 
         score = optimizer._objective(mock_trial)
 
@@ -94,7 +96,7 @@ class TestHyperparameterOptimizer:
         optimizer = HyperparameterOptimizer(
             HPOConfig(n_trials=1, search_space={}),
             EvaluationConfig(tasks=['task']), MagicMock(), MagicMock(),
-            'ProbabilityThreshold')
+            'ProbabilityThreshold', {})
 
         with pytest.raises(RuntimeError, match='out of memory'):
             optimizer._objective(MagicMock(spec=Trial, number=0))
@@ -106,7 +108,7 @@ class TestHyperparameterOptimizer:
         hpo_config = HPOConfig(n_trials=1, search_space=search_space)
         optimizer = HyperparameterOptimizer(hpo_config, MagicMock(),
                                             MagicMock(), MagicMock(),
-                                            'ProbabilityThreshold')
+                                            'ProbabilityThreshold', {})
 
         optimizer._sample_params(mock_trial)
 
@@ -120,7 +122,7 @@ class TestHyperparameterOptimizer:
         hpo_config = HPOConfig(n_trials=1, search_space=search_space)
         optimizer = HyperparameterOptimizer(hpo_config, MagicMock(),
                                             MagicMock(), MagicMock(),
-                                            'ProbabilityThreshold')
+                                            'ProbabilityThreshold', {})
 
         with pytest.raises(
                 TypeError,

@@ -167,6 +167,8 @@ evaluation:
   num_fewshot: 5
   limit: 50
   apply_chat_template: true
+  batch_size: 4
+  seed: 0
   output_dir: "benchmark_results/gsm8k_qwen"
 
 generation:
@@ -194,6 +196,21 @@ backtracking-llm-benchmark --config experiment.yaml --verbose
 The runner will execute the pipeline as defined: run the baseline, then run the
 20-trial hyperparameter search. All results will be saved as JSON files in the
 `benchmark_results/gsm8k_qwen` directory.
+
+Every finished response is saved in its `responses` directory. If a run is
+interrupted, start it again with the same configuration to continue. Delete that
+directory to generate everything again, for example after changing a policy file
+that an operator loads.
+
+To load a model in 4 bits, install `bitsandbytes` and add:
+
+```yaml
+model_kwargs:
+  quantization_config:
+    quant_method: bitsandbytes
+    load_in_4bit: true
+    bnb_4bit_compute_dtype: bfloat16
+```
 
 ## Reinforcement Learning (RL) Training
 

@@ -1,13 +1,17 @@
 """Integrates the custom backtracking generator with lm-evaluation-harness."""
 
+import hashlib
+import json
 import logging
-from typing import List, Optional, Tuple
+from collections import Counter, defaultdict
+from typing import Any, Dict, List, Optional, Tuple
 
 from lm_eval.api.instance import Instance
 from lm_eval.api.registry import register_model
 from lm_eval.models import utils
 from lm_eval.models.huggingface import HFLM
 
+from backtracking_llm.benchmark.responses import ResponseLog
 from backtracking_llm.decision import Operator
 from backtracking_llm.generation import Generator
 
@@ -30,20 +34,27 @@ class BacktrackingLM(HFLM):
     def __init__(self,
                  generator: Generator,
                  operator: Optional[Operator] = None,
+                 seed: int = 0,
+                 response_log: Optional[ResponseLog] = None,
                  **kwargs) -> None:
         """Initializes the BacktrackingLM.
 
         Args:
             generator: The pre-configured Generator instance.
             operator: The decision operator for backtracking.
+            seed: The seed for choosing tokens.
+            response_log: Where to save finished responses. Requests that it
+                already contains are not generated again.
             **kwargs: Additional keyword arguments to pass to the parent HFLM
-                class, such as `enable_thinking` and `think_end_token`.
+                class, such as `batch_size` and `enable_thinking`.
         """
         super().__init__(pretrained=generator.model,
                          tokenizer=generator.tokenizer,
                          **kwargs)
         self._generator = generator
         self._operator = operator
+        self._seed = seed
+        self._response_log = response_log
         logger.info('BacktrackingLM initialized with operator: %s', operator)
 
     def generate_until(self,
@@ -68,32 +79,78 @@ class BacktrackingLM(HFLM):
                 is caught, because it would be scored as a wrong answer.
         """
         logger.info('Received %d generation requests.', len(requests))
-        results = []
+        records = self._describe_requests(requests)
+        responses = [
+            self._response_log.get(record) if self._response_log else None
+            for record in records
+        ]
 
+        unfinished = defaultdict(list)
+        for index, record in enumerate(records):
+            if responses[index] is None:
+                settings = json.dumps(record['settings'])
+                unfinished[settings].append(index)
+
+        for settings, indices in unfinished.items():
+            finished = self._generator.stream_batch(
+                [records[i]['prompt'] for i in indices],
+                batch_size=self.batch_size,
+                operator=self._operator,
+                seeds=[self._get_seed(records[i]) for i in indices],
+                **json.loads(settings))
+            for i, response in finished:
+                index = indices[i]
+                responses[index] = response
+                if self._response_log:
+                    self._response_log.add(records[index], response)
+
+        return [
+            utils.postprocess_generated_text(
+                response,
+                stop=record['settings']['stop_sequences'],
+                think_end_token=None)
+            for record, response in zip(records, responses)
+        ]
+
+    def _describe_requests(self,
+                           requests: List[Instance]) -> List[Dict[str, Any]]:
+        """Converts lm-eval requests to records that identify a response.
+
+        Repeated requests get different sample numbers.
+        """
+        n_samples: Counter[str] = Counter()
+        records = []
         for request in requests:
-            context, request_kwargs = request.args
+            prompt, request_kwargs = request.args
             gen_kwargs = utils.normalize_gen_kwargs(request_kwargs,
                                                     self.max_gen_toks)
             settings = {
+                'max_new_tokens':
+                    gen_kwargs['max_gen_toks'],
+                'stop_sequences': [s for s in gen_kwargs['until'] if s],
+                'think_end_token':
+                    self.think_end_token if self.enable_thinking else None,
+            }
+            settings.update({
                 name: gen_kwargs[name]
                 for name in GENERATION_SETTINGS
                 if name in gen_kwargs
-            }
-            stop_sequences = [s for s in gen_kwargs['until'] if s]
-            text = self._generator.generate(
-                prompt=context,
-                operator=self._operator,
-                max_new_tokens=gen_kwargs['max_gen_toks'],
-                stop_sequences=stop_sequences,
-                think_end_token=(self.think_end_token
-                                 if self.enable_thinking else None),
-                **settings)
-            results.append(
-                utils.postprocess_generated_text(text,
-                                                 stop=stop_sequences,
-                                                 think_end_token=None))
+            })
+            key = json.dumps([prompt, settings])
+            records.append({
+                'prompt': prompt,
+                'settings': settings,
+                'sample': n_samples[key]
+            })
+            n_samples[key] += 1
+        return records
 
-        return results
+    def _get_seed(self, record: Dict[str, Any]) -> int:
+        """Derives a seed that does not depend on the other requests, so that
+        a continued run gives the same responses as an uninterrupted one.
+        """
+        text = f"{self._seed}:{record['sample']}:{record['prompt']}"
+        return int.from_bytes(hashlib.sha256(text.encode()).digest()[:8])
 
     def loglikelihood(self,
                       requests: List[Instance],

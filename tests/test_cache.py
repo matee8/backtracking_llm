@@ -296,3 +296,43 @@ def test_batch_supports_thinking(generator):
     expected = [generator.generate(prompt, **settings) for prompt in PROMPTS]
 
     assert generator.generate_batch(PROMPTS, 3, **settings) == expected
+
+
+def test_seeded_text_does_not_depend_on_batch(generator):
+    settings = {
+        'max_new_tokens': 25,
+        'operator': ProbabilityThreshold(0.03, backtrack_count=2),
+    }
+    seeds = list(range(len(PROMPTS)))
+    expected = [
+        generator.generate(prompt, seed=seed, **settings)
+        for prompt, seed in zip(PROMPTS, seeds)
+    ]
+    torch.manual_seed(123)
+
+    assert generator.generate_batch(PROMPTS, 3, seeds=seeds,
+                                    **settings) == expected
+    assert generator.generate(PROMPTS[0], seed=99, **settings) != expected[0]
+
+
+def test_stream_yields_text_as_soon_as_it_is_finished(generator):
+    stream = generator.stream_batch(PROMPTS, 2, max_new_tokens=5)
+    n_calls = 0
+
+    def count_calls(*_):
+        nonlocal n_calls
+        n_calls += 1
+
+    hook = generator.model.register_forward_hook(count_calls)
+    next(stream)
+    n_calls_first = n_calls
+    remaining = list(stream)
+    hook.remove()
+
+    assert len(remaining) == len(PROMPTS) - 1
+    assert n_calls_first < n_calls
+
+
+def test_batch_raises_when_seeds_are_missing(generator):
+    with pytest.raises(ValueError, match='`seeds` must contain one seed'):
+        generator.generate_batch(PROMPTS, 2, seeds=[1])

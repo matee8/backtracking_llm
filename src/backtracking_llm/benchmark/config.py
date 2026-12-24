@@ -46,6 +46,8 @@ class EvaluationConfig:
         think_end_token: The token with which the model ends its thinking, such
             as `</think>`. Required if `enable_thinking` is True. The text
             before it is not scored.
+        batch_size: How many responses to generate at the same time.
+        seed: The seed for choosing tokens and tuning parameters.
 
     Raises:
         ValueError: If `enable_thinking` is True without `apply_chat_template`
@@ -58,6 +60,8 @@ class EvaluationConfig:
     apply_chat_template: bool = False
     enable_thinking: Optional[bool] = None
     think_end_token: Optional[str] = None
+    batch_size: int = 1
+    seed: int = 0
 
     def __post_init__(self) -> None:
         """Checks that thinking can be turned on and left out of scoring."""
@@ -97,7 +101,8 @@ class BenchmarkingConfig:
         operator_params: A dictionary of fixed keyword arguments to pass to the
             operator's constructor. Useful for single-run evaluations.
         model_kwargs: A dictionary of keyword arguments to pass directly to the
-            Hugging Face `from_pretrained` method.
+            Hugging Face `from_pretrained` method. A `device_map` replaces
+            `device`.
         run_baseline: Whether to run a baseline evaluation without backtracking.
         generation: The configuration for the text generation process.
         evaluation: The configuration for the evaluation tasks.

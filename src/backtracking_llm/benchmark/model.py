@@ -1,7 +1,7 @@
 """Integrates the custom backtracking generator with lm-evaluation-harness."""
 
 import logging
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from lm_eval.api.instance import Instance
 from lm_eval.api.registry import register_model
@@ -37,7 +37,7 @@ class BacktrackingLM(HFLM):
             generator: The pre-configured Generator instance.
             operator: The decision operator for backtracking.
             **kwargs: Additional keyword arguments to pass to the parent HFLM
-                class. Common arguments include `batch_size`.
+                class, such as `enable_thinking` and `think_end_token`.
         """
         super().__init__(pretrained=generator.model,
                          tokenizer=generator.tokenizer,
@@ -79,12 +79,40 @@ class BacktrackingLM(HFLM):
                 for name in GENERATION_SETTINGS
                 if name in gen_kwargs
             }
+            stop_sequences = [s for s in gen_kwargs['until'] if s]
+            text = self._generator.generate(
+                prompt=context,
+                operator=self._operator,
+                max_new_tokens=gen_kwargs['max_gen_toks'],
+                stop_sequences=stop_sequences,
+                think_end_token=(self.think_end_token
+                                 if self.enable_thinking else None),
+                **settings)
             results.append(
-                self._generator.generate(
-                    prompt=context,
-                    operator=self._operator,
-                    max_new_tokens=gen_kwargs['max_gen_toks'],
-                    stop_sequences=[s for s in gen_kwargs['until'] if s],
-                    **settings))
+                utils.postprocess_generated_text(text,
+                                                 stop=stop_sequences,
+                                                 think_end_token=None))
 
         return results
+
+    def loglikelihood(self,
+                      requests: List[Instance],
+                      disable_tqdm: bool = False) -> List[Tuple[float, bool]]:
+        """Rejects tasks that are scored without generating text.
+
+        Raises:
+            NotImplementedError: Always, since operators and generation settings
+                would have no effect on the score.
+        """
+        raise NotImplementedError(
+            'Tasks that compare the likelihood of given answers, such as '
+            'multiple-choice tasks, do not generate text, so backtracking '
+            'cannot affect them. Choose a task that generates text.')
+
+    def loglikelihood_rolling(self,
+                              requests: List[Instance],
+                              disable_tqdm: bool = False) -> List[float]:
+        """Rejects tasks that are scored without generating text."""
+        raise NotImplementedError(
+            'Perplexity tasks do not generate text, so backtracking cannot '
+            'affect them. Choose a task that generates text.')

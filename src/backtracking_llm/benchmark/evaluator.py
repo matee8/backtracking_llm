@@ -37,7 +37,10 @@ class Evaluator:
         """
         logger.info('Starting evaluation for tasks: %s', self.config.tasks)
 
-        lm = BacktrackingLM(generator=generator, operator=operator)
+        lm = BacktrackingLM(generator=generator,
+                            operator=operator,
+                            enable_thinking=self.config.enable_thinking,
+                            think_end_token=self.config.think_end_token)
 
         gen_kwargs = {
             'max_gen_toks':
@@ -56,12 +59,14 @@ class Evaluator:
                 generation_config.max_backtracks_per_position,
         }
 
-        results = lm_eval.simple_evaluate(model=lm,
-                                          tasks=self.config.tasks,
-                                          limit=self.config.limit,
-                                          num_fewshot=self.config.num_fewshot,
-                                          confirm_run_unsafe_code=True,
-                                          gen_kwargs=gen_kwargs)
+        results = lm_eval.simple_evaluate(
+            model=lm,
+            tasks=self.config.tasks,
+            limit=self.config.limit,
+            num_fewshot=self.config.num_fewshot,
+            apply_chat_template=self.config.apply_chat_template,
+            confirm_run_unsafe_code=True,
+            gen_kwargs=gen_kwargs)
 
         if results is None:
             logger.warning('lm_eval.simple_evaluate returned None. '
@@ -95,6 +100,7 @@ class Evaluator:
             'acc_norm,none',
             'acc,none',
             'exact_match,none',
+            'exact_match,custom-extract',
             'pass@1,create_test',
             'bleu,none',
             'rouge2,none',

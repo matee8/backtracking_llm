@@ -164,7 +164,9 @@ operator_to_tune: "ProbabilityThreshold"
 
 evaluation:
   tasks: ["gsm8k"]
+  num_fewshot: 5
   limit: 50
+  apply_chat_template: true
   output_dir: "benchmark_results/gsm8k_qwen"
 
 generation:

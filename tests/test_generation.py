@@ -34,6 +34,7 @@ def mock_model():
 def mock_tokenizer():
     tokenizer = MagicMock()
     tokenizer.eos_token_id = 9
+    tokenizer.bos_token = None
 
     mock_inputs = MagicMock()
     mock_inputs.input_ids = torch.tensor([[1, 2, 3]])
@@ -770,13 +771,15 @@ def byte_fallback_tokenizer():
 WORD, SPACE_WORD, SUFFIX, SPECIAL = range(256, 260)
 
 
-def scripted_session(mock_model, tokenizer, token_ids, stop_sequences):
+def scripted_session(mock_model, tokenizer, token_ids, stop_sequences,
+                     **kwargs):
     """Creates a session in which the model generates the given tokens."""
     mock_model.side_effect = [
         MagicMock(logits=torch.eye(260)[token_id].view(1, 1, -1))
         for token_id in token_ids
     ]
-    session_tokenizer = MagicMock(eos_token_id=None)
+    session_tokenizer = MagicMock(eos_token_id=None, bos_token=None)
+    session_tokenizer.encode.side_effect = tokenizer.encode
     session_tokenizer.decode.side_effect = tokenizer.decode
     session_tokenizer.return_value.to.return_value.input_ids = torch.tensor(
         [[WORD]])
@@ -785,7 +788,8 @@ def scripted_session(mock_model, tokenizer, token_ids, stop_sequences):
                              prompt='hi',
                              top_k=1,
                              max_new_tokens=len(token_ids),
-                             stop_sequences=stop_sequences)
+                             stop_sequences=stop_sequences,
+                             **kwargs)
 
 
 @pytest.mark.parametrize('make_tokenizer',
@@ -833,3 +837,87 @@ def test_stop_sequences_decode_only_the_end(mock_model):
         len(call.args[0]) for call in session.tokenizer.decode.call_args_list
     ]
     assert max(decoded_lengths) <= 10
+
+
+def thinking_session(mock_model, token_ids, **kwargs):
+    """Creates a session whose thinking ends with a token that decoding drops,
+    like that of Gemma 4.
+    """
+    return scripted_session(mock_model,
+                            byte_level_tokenizer(),
+                            token_ids,
+                            stop_sequences=['User'],
+                            think_end_token='<special>',
+                            **kwargs)
+
+
+def test_stop_sequences_only_apply_after_thinking(mock_model):
+    session = thinking_session(mock_model,
+                               [WORD, *b'a', SPECIAL, *b' b', WORD, *b'c'])
+
+    while not session.done:
+        session.step()
+
+    assert session.generated_token_count == 6
+    assert session.get_decoded_text() == 'bUser'
+
+
+def test_text_is_empty_while_thinking(mock_model):
+    session = thinking_session(mock_model, [WORD, *b'abc'])
+
+    while not session.done:
+        session.step()
+
+    assert session.get_decoded_text() == ''
+
+
+def test_backtracking_into_thinking_continues_thinking(mock_model):
+    session = thinking_session(mock_model,
+                               [*b'a', SPECIAL, *b'b', WORD, SPECIAL, *b'c'])
+    for _ in range(3):
+        session.step()
+    assert session.get_decoded_text() == 'b'
+
+    session.backtrack(2)
+    session.step()
+    assert session.get_decoded_text() == ''
+    assert not session.done
+
+    session.step()
+    session.step()
+    assert session.get_decoded_text() == 'c'
+
+
+def test_backtracking_after_thinking_keeps_answer(mock_model):
+    session = thinking_session(mock_model,
+                               [*b'a', SPECIAL, *b'b', *b'c', *b'd'])
+    for _ in range(4):
+        session.step()
+
+    session.backtrack(2)
+    session.step()
+
+    assert session.get_decoded_text() == 'd'
+
+
+def test_raises_when_thinking_does_not_end_with_single_token(mock_model):
+    with pytest.raises(ValueError, match='`think_end_token` must be a single'):
+        scripted_session(mock_model,
+                         byte_level_tokenizer(), [WORD],
+                         stop_sequences=[],
+                         think_end_token='User:')
+
+
+@pytest.mark.parametrize('bos_token, prompt, adds_special_tokens', [
+    ('<bos>', '<bos>Hello', False),
+    ('<bos>', 'Hello', True),
+    (None, 'Hello', True),
+])
+def test_prompt_gets_only_one_bos_token(mock_model, mock_tokenizer, bos_token,
+                                        prompt, adds_special_tokens):
+    mock_tokenizer.bos_token = bos_token
+
+    GenerationSession(mock_model, mock_tokenizer, prompt=prompt)
+
+    mock_tokenizer.assert_called_once_with(
+        prompt, add_special_tokens=adds_special_tokens, return_tensors='pt')

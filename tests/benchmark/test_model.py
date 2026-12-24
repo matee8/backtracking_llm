@@ -58,12 +58,14 @@ class TestBacktrackingLM:
                  operator=operator,
                  max_new_tokens=100,
                  stop_sequences=['stop1'],
+                 think_end_token=None,
                  temperature=0.7,
                  top_p=0.9),
             call(prompt='prompt2',
                  operator=operator,
                  max_new_tokens=50,
                  stop_sequences=[],
+                 think_end_token=None,
                  temperature=0.0)
         ]
 
@@ -76,6 +78,39 @@ class TestBacktrackingLM:
         assert mock_generator.generate.call_args.kwargs['stop_sequences'] == [
             'Question:'
         ]
+
+    def test_generate_until_removes_stop_sequence(self,
+                                                  mock_generator: MagicMock):
+        mock_generator.generate.return_value = 'The answer is 2. Question:'
+        model = BacktrackingLM(generator=mock_generator)
+
+        results = model.generate_until(
+            [make_request('prompt', {'until': 'Question:'})])
+
+        assert results == ['The answer is 2. ']
+
+    @pytest.mark.parametrize('enable_thinking, expected', [(True, '</think>'),
+                                                           (False, None)])
+    def test_generate_until_looks_for_thinking_only_when_enabled(
+            self, mock_generator: MagicMock, enable_thinking, expected):
+        model = BacktrackingLM(generator=mock_generator,
+                               enable_thinking=enable_thinking,
+                               think_end_token='</think>')
+
+        model.generate_until([make_request('prompt', {'until': []})])
+
+        think_end_token = mock_generator.generate.call_args.kwargs[
+            'think_end_token']
+        assert think_end_token == expected
+
+    @pytest.mark.parametrize('method',
+                             ['loglikelihood', 'loglikelihood_rolling'])
+    def test_rejects_tasks_without_generation(self, mock_generator: MagicMock,
+                                              method):
+        model = BacktrackingLM(generator=mock_generator)
+
+        with pytest.raises(NotImplementedError, match='do not generate text'):
+            getattr(model, method)([])
 
     def test_generate_until_with_no_requests(self, mock_generator: MagicMock):
         model = BacktrackingLM(generator=mock_generator)

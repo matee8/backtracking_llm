@@ -63,7 +63,8 @@ class GenerationSession:
                  top_k: int = 50,
                  stop_sequences: Optional[List[str]] = None,
                  max_backtracks_per_position: int = 5,
-                 top_p: float = 1.0) -> None:
+                 top_p: float = 1.0,
+                 think_end_token: Optional[str] = None) -> None:
         """Initialize a generation session.
 
         Args:
@@ -88,11 +89,15 @@ class GenerationSession:
                 probabilities, after top-k filtering, add up to at least this
                 value. Must be greater than 0 and at most 1. A value of 1
                 disables it. Operators still receive every top-k token.
+            think_end_token: The token with which the model ends its thinking,
+                such as `</think>`. If given, stop sequences only apply after
+                it, and the text before it is left out of the result.
 
         Raises:
             ValueError: If `backtrack_every_n` or `max_backtracks_per_position`
-                is not a positive integer, if `temperature` is negative, or if
-                `top_p` is not in the range (0, 1].
+                is not a positive integer, if `temperature` is negative, if
+                `top_p` is not in the range (0, 1], or if `think_end_token` is
+                not a single token.
         """
         if backtrack_every_n < 1:
             raise ValueError('`backtrack_every_n` must be a positive integer')
@@ -120,14 +125,15 @@ class GenerationSession:
         self.stop_sequences = stop_sequences or []
         self.max_backtracks_per_position = max_backtracks_per_position
         self._eos_token_ids = self._collect_eos_token_ids()
+        self._think_end_token_id = self._get_token_id(think_end_token)
 
-        device = model.device
-        inputs = tokenizer(prompt, return_tensors='pt').to(device)
-        self._input_ids: Tensor = inputs.input_ids
+        self._input_ids = self._tokenize(prompt)
         self.prompt_length = self._input_ids.shape[1]
 
         self._cache: Optional[RollbackCache] = None
         self._generated_token_count = 0
+        self._answer_start = (self.prompt_length
+                              if think_end_token is None else None)
         self._done = False
         self._banned_token_ids: DefaultDict[int, Set[int]] = defaultdict(set)
         self._backtracks_per_position: Counter[int] = Counter()
@@ -209,6 +215,9 @@ class GenerationSession:
             self._cache = None
 
         self._generated_token_count -= n_tokens
+        if (self._answer_start is not None and
+                self._answer_start > self._input_ids.shape[1]):
+            self._answer_start = None
         self._done = False
 
         if self.operator is not None:
@@ -252,10 +261,16 @@ class GenerationSession:
         return length - self._input_ids.shape[1]
 
     def get_decoded_text(self) -> str:
-        """Get the currently generated text (excluding prompt)."""
-        newly_generated_ids = self._input_ids[0, self.prompt_length:]
-        return self.tokenizer.decode(newly_generated_ids,
+        """Get the currently generated text (excluding prompt).
+
+        If `think_end_token` was given, the text only contains what follows it,
+        and is empty while the model is still thinking.
+        """
+        if self._answer_start is None:
+            return ''
+        text = self.tokenizer.decode(self._input_ids[0, self._answer_start:],
                                      skip_special_tokens=True)
+        return text if self._think_end_token_id is None else text.lstrip()
 
     def __repr__(self) -> str:
         """Returns a developer-friendly representation of the session state."""
@@ -339,6 +354,9 @@ class GenerationSession:
         ],
                                     dim=-1)
         self._generated_token_count += 1
+        if (self._answer_start is None and
+                next_token_id == self._think_end_token_id):
+            self._answer_start = self._input_ids.shape[1]
 
         self._done = self._should_stop()
         if self._done:
@@ -368,6 +386,25 @@ class GenerationSession:
             del self._banned_token_ids[later]
         self._banned_token_ids[position].add(token_id)
 
+    def _tokenize(self, prompt: str) -> Tensor:
+        """Converts the prompt to token IDs that start with at most one BOS."""
+        bos_token = self.tokenizer.bos_token
+        has_bos = bos_token is not None and prompt.startswith(bos_token)
+        inputs = self.tokenizer(prompt,
+                                add_special_tokens=not has_bos,
+                                return_tensors='pt')
+        return inputs.to(self.model.device).input_ids
+
+    def _get_token_id(self, token: Optional[str]) -> Optional[int]:
+        """Returns the ID of the token that ends thinking, if there is one."""
+        if token is None:
+            return None
+        token_ids = self.tokenizer.encode(token, add_special_tokens=False)
+        if len(token_ids) != 1:
+            raise ValueError('`think_end_token` must be a single token, but '
+                             f"'{token}' consists of {len(token_ids)}")
+        return token_ids[0]
+
     def _collect_eos_token_ids(self) -> Set[int]:
         """Returns every EOS token ID declared by the model or tokenizer."""
         model_eos = self.model.generation_config.eos_token_id
@@ -393,7 +430,8 @@ class GenerationSession:
             logger.debug('Stopping: EOS token detected')
             return True
 
-        if self.stop_sequences and self._ends_with_stop_sequence():
+        if (self.stop_sequences and self._answer_start is not None and
+                self._ends_with_stop_sequence()):
             logger.debug('Stopping: stop sequence detected')
             return True
 
@@ -402,7 +440,7 @@ class GenerationSession:
     def _ends_with_stop_sequence(self) -> bool:
         """Checks the end of the output, decoding as few tokens as possible."""
         max_length = max(len(sequence) for sequence in self.stop_sequences)
-        output_ids = self._input_ids[0, self.prompt_length:]
+        output_ids = self._input_ids[0, self._answer_start:]
         n_tokens = max_length + 1
 
         while True:
@@ -453,7 +491,8 @@ class Generator:
                  top_k: int = 50,
                  stop_sequences: Optional[List[str]] = None,
                  max_backtracks_per_position: int = 5,
-                 top_p: float = 1.0) -> str:
+                 top_p: float = 1.0,
+                 think_end_token: Optional[str] = None) -> str:
         """Generates text from a prompt using the backtracking strategy.
 
         Args:
@@ -478,14 +517,18 @@ class Generator:
                 probabilities, after top-k filtering, add up to at least this
                 value. Must be greater than 0 and at most 1. A value of 1
                 disables it. Operators still receive every top-k token.
+            think_end_token: The token with which the model ends its thinking,
+                such as `</think>`. If given, stop sequences only apply after
+                it, and the text before it is left out of the result.
 
         Returns:
             The generated text, without the prompt.
 
         Raises:
             ValueError: If `backtrack_every_n` or `max_backtracks_per_position`
-                is not a positive integer, if `temperature` is negative, or if
-                `top_p` is not in the range (0, 1].
+                is not a positive integer, if `temperature` is negative, if
+                `top_p` is not in the range (0, 1], or if `think_end_token` is
+                not a single token.
         """
         session = GenerationSession(
             model=self.model,
@@ -498,7 +541,8 @@ class Generator:
             stop_sequences=stop_sequences,
             backtrack_every_n=backtrack_every_n,
             max_backtracks_per_position=max_backtracks_per_position,
-            top_p=top_p)
+            top_p=top_p,
+            think_end_token=think_end_token)
 
         while not session.done:
             result = session.step()

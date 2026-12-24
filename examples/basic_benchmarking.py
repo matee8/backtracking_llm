@@ -23,8 +23,8 @@ def main() -> None:
     """Configures and runs a benchmark."""
     print('--- Backtracking LLM Benchmarking Example ---')
     print('This script will run a small benchmark pipeline:')
-    print('1. Run a baseline evaluation on the "arc_easy" task.')
-    print('2. Run a 5-trial hyperparameter search for the '
+    print('1. Run a baseline evaluation on the "gsm8k" task.')
+    print('2. Run a 2-trial hyperparameter search for the '
           '"ProbabilityThreshold" operator.')
     print(
         '\nNOTE: This will download a model (~1GB) and datasets on the first run.'
@@ -37,11 +37,13 @@ def main() -> None:
                                              top_k=40)
 
         evaluation_config = EvaluationConfig(
-            tasks=['arc_easy'],
-            limit=25,
+            tasks=['gsm8k'],
+            num_fewshot=5,
+            limit=5,
+            apply_chat_template=True,
             output_dir='benchmark_example_results')
 
-        hpo_config = HPOConfig(n_trials=5,
+        hpo_config = HPOConfig(n_trials=2,
                                search_space={
                                    'min_probability': [0.01, 0.25],
                                    'backtrack_count': [1, 3]

@@ -49,6 +49,20 @@ class TestEvaluationConfig:
         assert eval_config.limit == 10
         assert eval_config.output_dir == '/tmp/results'
 
+    @pytest.mark.parametrize('settings, missing', [
+        ({
+            'think_end_token': '</think>'
+        }, 'apply_chat_template'),
+        ({
+            'apply_chat_template': True
+        }, 'think_end_token'),
+    ])
+    def test_incomplete_thinking_settings_raise_error(self, settings, missing):
+        with pytest.raises(ValueError, match=f'requires `{missing}`'):
+            config.EvaluationConfig(tasks=['task1'],
+                                    enable_thinking=True,
+                                    **settings)
+
     def test_missing_tasks_raises_error(self):
         with pytest.raises(TypeError, match='tasks'):
             config.EvaluationConfig()

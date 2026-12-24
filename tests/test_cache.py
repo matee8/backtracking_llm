@@ -75,6 +75,7 @@ def make_session():
     def factory(model, prompt_ids=PROMPT_IDS):
         tokenizer = MagicMock()
         tokenizer.eos_token_id = None
+        tokenizer.bos_token = None
         tokenizer.return_value.to.return_value.input_ids = torch.tensor(
             [prompt_ids])
         return GenerationSession(model, tokenizer, prompt='hi', top_k=32)
@@ -188,7 +189,9 @@ def generator(model):
             [[int(token_id) for token_id in text.split()]])
         return inputs
 
-    tokenizer = MagicMock(side_effect=tokenize, eos_token_id=None)
+    tokenizer = MagicMock(side_effect=tokenize,
+                          eos_token_id=None,
+                          bos_token=None)
     tokenizer.decode.side_effect = lambda ids, **_: ' '.join(
         str(int(token_id)) for token_id in torch.as_tensor(ids).view(-1))
     return Generator(model, tokenizer)
@@ -280,3 +283,16 @@ def test_batch_raises_for_layers_it_cannot_restore(monkeypatch, generator):
 
     with pytest.raises(ValueError, match='does not support batches'):
         generator.generate_batch(PROMPTS, batch_size=2)
+
+
+def test_batch_supports_thinking(generator):
+    generator.tokenizer.encode.side_effect = lambda text, **_: [int(text)]
+    settings = {
+        'think_end_token': '5',
+        'temperature': 0.0,
+        'max_new_tokens': 25,
+        'operator': ProbabilityThreshold(0.3),
+    }
+    expected = [generator.generate(prompt, **settings) for prompt in PROMPTS]
+
+    assert generator.generate_batch(PROMPTS, 3, **settings) == expected

@@ -37,6 +37,7 @@ def mock_session_factory():
         model.side_effect = forward
 
         tokenizer = MagicMock()
+        tokenizer.bos_token = None
         tokenizer.return_value.input_ids = torch.tensor([[1, 2, 3]])
         tokenizer.return_value.to.return_value = tokenizer.return_value
         tokenizer.decode.return_value = 'test'

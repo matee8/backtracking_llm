@@ -72,6 +72,18 @@ class TestEvaluator:
         score = Evaluator.extract_primary_score(results, 'task1')
         assert score == 0.45
 
+    def test_extract_primary_score_finds_mmlu_pro_metric(
+            self, mock_simple_evaluate: MagicMock):
+        results = {
+            'results': {
+                'mmlu_pro': {
+                    'alias': 'mmlu_pro',
+                    'exact_match,custom-extract': 0.6
+                }
+            }
+        }
+        assert Evaluator.extract_primary_score(results, 'mmlu_pro') == 0.6
+
     def test_extract_primary_score_raises_error_on_missing_task(
             self, mock_simple_evaluate: MagicMock):
         results = {'results': {'other_task': {}}}
@@ -157,4 +169,30 @@ def test_every_generation_setting_reaches_generator(mock_generator: MagicMock,
         assert settings.pop('prompt') in ('1 + 1 =', '1 + 2 =')
         assert settings.pop('operator') is operator
         assert settings.pop('stop_sequences') == ['Question:']
+        assert settings.pop('think_end_token') is None
         assert settings == dataclasses.asdict(gen_config)
+
+
+def test_chat_template_and_thinking_are_applied(mock_generator: MagicMock):
+    mock_generator.generate.return_value = '2'
+
+    def apply_chat_template(messages, enable_thinking, **_):
+        question = messages[-1]['content']
+        return f'<user>{question}<thinking={enable_thinking}>'
+
+    mock_generator.tokenizer.apply_chat_template.side_effect = (
+        apply_chat_template)
+    mock_generator.tokenizer.chat_template = 'template'
+    mock_generator.tokenizer.name_or_path = 'tokenizer'
+    eval_config = EvaluationConfig(tasks=[arithmetic_task()],
+                                   apply_chat_template=True,
+                                   enable_thinking=True,
+                                   think_end_token='</think>')
+
+    Evaluator(eval_config).run(mock_generator, GenerationConfig())
+
+    calls = [call.kwargs for call in mock_generator.generate.call_args_list]
+    assert [call['prompt'] for call in calls] == [
+        '<user>1 + 1 =<thinking=True>', '<user>1 + 2 =<thinking=True>'
+    ]
+    assert all(call['think_end_token'] == '</think>' for call in calls)

@@ -39,11 +39,34 @@ class EvaluationConfig:
         limit: The maximum number of samples to evaluate from the dataset. If
             None, the entire dataset is used.
         output_dir: The directory where evaluation results will be saved.
+        apply_chat_template: Whether to format prompts with the chat template of
+            the tokenizer. Instruction-tuned models need it.
+        enable_thinking: Whether the chat template turns thinking on. If None,
+            the template decides.
+        think_end_token: The token with which the model ends its thinking, such
+            as `</think>`. Required if `enable_thinking` is True. The text
+            before it is not scored.
+
+    Raises:
+        ValueError: If `enable_thinking` is True without `apply_chat_template`
+            or without `think_end_token`.
     """
     tasks: List[Union[str, Dict, object]]
     num_fewshot: int = 0
     limit: Optional[int] = None
     output_dir: str = 'benchmark_results'
+    apply_chat_template: bool = False
+    enable_thinking: Optional[bool] = None
+    think_end_token: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        """Checks that thinking can be turned on and left out of scoring."""
+        if self.enable_thinking and not self.apply_chat_template:
+            raise ValueError(
+                '`enable_thinking` requires `apply_chat_template` to be True')
+        if self.enable_thinking and not self.think_end_token:
+            raise ValueError('`enable_thinking` requires `think_end_token`, '
+                             'e.g. `</think>`')
 
 
 @dataclasses.dataclass

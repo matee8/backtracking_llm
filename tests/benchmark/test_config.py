@@ -5,6 +5,7 @@ import pytest
 from backtracking_llm.benchmark import config
 
 # pylint: disable=no-value-for-parameter
+# pylint: disable=missing-kwoa
 
 
 class TestGenerationConfig:
@@ -49,7 +50,7 @@ class TestEvaluationConfig:
         assert eval_config.output_dir == '/tmp/results'
 
     def test_missing_tasks_raises_error(self):
-        with pytest.raises(TypeError):
+        with pytest.raises(TypeError, match='tasks'):
             config.EvaluationConfig()
 
 
@@ -84,6 +85,10 @@ class TestBenchmarkingConfig:
         assert bench_config.run_baseline is True
         assert isinstance(bench_config.generation, config.GenerationConfig)
         assert bench_config.hpo is None
+
+    def test_missing_evaluation_raises_error(self):
+        with pytest.raises(TypeError, match='evaluation'):
+            config.BenchmarkingConfig(model_name_or_path='test-model')
 
     def test_initialization_with_all_fields(self):
         gen_config = config.GenerationConfig(max_new_tokens=50)

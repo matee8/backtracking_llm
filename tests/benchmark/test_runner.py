@@ -100,11 +100,12 @@ class TestBenchmarkRunner:
 
     @patch('backtracking_llm.benchmark.runner.HyperparameterOptimizer')
     def test_run_hpo_calls_optimizer_correctly(self, mock_optimizer_cls,
-                                               mock_from_pretrained):
+                                               mock_from_pretrained, tmp_path):
         hpo_config = HPOConfig(n_trials=1, search_space={})
         config = BenchmarkingConfig(model_name_or_path='test',
                                     evaluation=EvaluationConfig(
-                                        tasks=['task'], output_dir='/tmp/hpo'),
+                                        tasks=['task'],
+                                        output_dir=str(tmp_path)),
                                     operator_to_tune='TestOp',
                                     hpo=hpo_config)
 
@@ -135,7 +136,28 @@ class TestBenchmarkRunner:
                 'operator': 'TestOp'
             }
             mock_save.assert_called_once_with(expected_results,
-                                              Path('/tmp/hpo/hpo_results.json'))
+                                              tmp_path / 'hpo_results.json')
+
+    @patch('backtracking_llm.benchmark.hpo.Evaluator')
+    def test_run_hpo_saves_results_in_new_directory(self, mock_evaluator_cls,
+                                                    mock_from_pretrained,
+                                                    tmp_path):
+        mock_evaluator_cls.extract_primary_score.return_value = 0.5
+        output_dir = tmp_path / 'new' / 'results'
+        config = BenchmarkingConfig(
+            model_name_or_path='test',
+            evaluation=EvaluationConfig(tasks=['task'],
+                                        output_dir=str(output_dir)),
+            operator_to_tune='ProbabilityThreshold',
+            run_baseline=False,
+            hpo=HPOConfig(n_trials=2,
+                          search_space={'min_probability': [0.1, 0.2]}))
+
+        BenchmarkRunner(config).run()
+
+        trials = (output_dir / 'full_results.csv').read_text(encoding='utf-8')
+        assert len(trials.splitlines()) == 3
+        assert (output_dir / 'hpo_results.json').exists()
 
     @patch('backtracking_llm.benchmark.runner.Evaluator')
     def test_run_baseline_handles_evaluator_failure(self, mock_evaluator_cls,

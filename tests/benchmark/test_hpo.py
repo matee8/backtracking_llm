@@ -87,21 +87,17 @@ class TestHyperparameterOptimizer:
         mock_evaluator_cls.extract_primary_score.assert_called_once_with(
             {'results': {}}, 'arc_easy')
 
-    def test_objective_function_handles_exception(self, mock_evaluator_cls,
-                                                  mock_create_study):
-        mock_evaluator_instance = mock_evaluator_cls.return_value
-        mock_evaluator_instance.run.side_effect = RuntimeError('Test Error')
-        mock_trial = MagicMock(spec=Trial)
-        mock_trial.number = 0
+    def test_objective_function_does_not_hide_errors(self, mock_evaluator_cls,
+                                                     mock_create_study):
+        mock_evaluator_cls.return_value.run.side_effect = RuntimeError(
+            'out of memory')
+        optimizer = HyperparameterOptimizer(
+            HPOConfig(n_trials=1, search_space={}),
+            EvaluationConfig(tasks=['task']), MagicMock(), MagicMock(),
+            'ProbabilityThreshold')
 
-        hpo_config = HPOConfig(n_trials=1, search_space={})
-        optimizer = HyperparameterOptimizer(hpo_config,
-                                            EvaluationConfig(tasks=['task']),
-                                            MagicMock(), MagicMock(),
-                                            'ProbabilityThreshold')
-
-        score = optimizer._objective(mock_trial)
-        assert score == -1.0
+        with pytest.raises(RuntimeError, match='out of memory'):
+            optimizer._objective(MagicMock(spec=Trial, number=0))
 
     def test_sample_params_handles_integers(self, mock_evaluator_cls,
                                             mock_create_study):

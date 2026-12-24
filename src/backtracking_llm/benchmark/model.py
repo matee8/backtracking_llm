@@ -5,12 +5,16 @@ from typing import List, Optional
 
 from lm_eval.api.instance import Instance
 from lm_eval.api.registry import register_model
+from lm_eval.models import utils
 from lm_eval.models.huggingface import HFLM
 
 from backtracking_llm.decision import Operator
 from backtracking_llm.generation import Generator
 
 logger = logging.getLogger(__name__)
+
+GENERATION_SETTINGS = ('temperature', 'top_k', 'top_p', 'backtrack_every_n',
+                       'max_backtracks_per_position')
 
 
 @register_model('backtracking_lm')
@@ -58,39 +62,29 @@ class BacktrackingLM(HFLM):
 
         Returns:
             A list of generated strings, one for each request.
-        """
-        if not requests:
-            return []
 
+        Raises:
+            ValueError: If the generator rejects a setting. No generation error
+                is caught, because it would be scored as a wrong answer.
+        """
         logger.info('Received %d generation requests.', len(requests))
         results = []
 
         for request in requests:
-            if not request.args:
-                logger.warning('Request received with no arguments. Skipping.')
-                results.append('GENERATION_ERROR')
-                continue
-
-            context = request.args[0]
-
-            request_args = {}
-            if len(request.args) > 1 and isinstance(request.args[1], dict):
-                request_args = request.args[1]
-            stop_sequences = request_args.get('until', None)
-            max_tokens = request_args.get('max_gen_toks', 128)
-
-            try:
-                generated_text = self._generator.generate(
+            context, request_kwargs = request.args
+            gen_kwargs = utils.normalize_gen_kwargs(request_kwargs,
+                                                    self.max_gen_toks)
+            settings = {
+                name: gen_kwargs[name]
+                for name in GENERATION_SETTINGS
+                if name in gen_kwargs
+            }
+            results.append(
+                self._generator.generate(
                     prompt=context,
                     operator=self._operator,
-                    max_new_tokens=max_tokens,
-                    stop_sequences=stop_sequences)
-                results.append(generated_text)
-            except (ValueError, RuntimeError) as e:
-                logger.error("Error during generation for context '%s...': %s",
-                             context[:50],
-                             e,
-                             exc_info=True)
-                results.append('GENERATION_ERROR')
+                    max_new_tokens=gen_kwargs['max_gen_toks'],
+                    stop_sequences=[s for s in gen_kwargs['until'] if s],
+                    **settings))
 
         return results

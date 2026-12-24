@@ -66,23 +66,19 @@ class HyperparameterOptimizer:
         Returns:
             The primary score for the evaluation task.
         """
-        try:
-            params = self._sample_params(trial)
-            operator = self._operator_cls(**params)
-            logger.info('Trial %d: testing %s with params: %s', trial.number,
-                        self._operator_cls.__name__, params)
+        params = self._sample_params(trial)
+        operator = self._operator_cls(**params)
+        logger.info('Trial %d: testing %s with params: %s', trial.number,
+                    self._operator_cls.__name__, params)
 
-            results = self._evaluator.run(self._generator, self._gen_config,
-                                          operator)
+        results = self._evaluator.run(self._generator, self._gen_config,
+                                      operator)
 
-            primary_task = self._eval_config.tasks[0]
-            score = Evaluator.extract_primary_score(results, str(primary_task))
+        primary_task = self._eval_config.tasks[0]
+        score = Evaluator.extract_primary_score(results, str(primary_task))
 
-            logger.info('Trial %d score: %.4f', trial.number, score)
-            return score
-        except (ValueError, TypeError, KeyError, RuntimeError):
-            logger.exception('Trial %d failed.', trial.number)
-            return -1.0
+        logger.info('Trial %d score: %.4f', trial.number, score)
+        return score
 
     def _sample_params(self, trial: Trial) -> Dict[str, Any]:
         """Samples parameters for a trial based on the search_space config."""

@@ -97,6 +97,8 @@ class BenchmarkRunner:
 
         logger.info('--- Step: Running HPO for Operator: %s ---',
                     self.config.operator_to_tune)
+        output_dir = Path(self.config.evaluation.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
         optimizer = HyperparameterOptimizer(
             hpo_config=self.config.hpo,
             eval_config=self.config.evaluation,
@@ -111,7 +113,6 @@ class BenchmarkRunner:
         logger.info('  Params: %s', study.best_params)
 
         hpo_results = study.trials_dataframe()
-        output_dir = Path(self.config.evaluation.output_dir)
         hpo_results.to_csv(output_dir / 'full_results.csv')
         best_results = {
             'best_value': study.best_value,

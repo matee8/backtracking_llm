@@ -170,12 +170,14 @@ evaluation:
 generation:
   max_new_tokens: 256
   temperature: 0.7
+  top_k: 50
+  top_p: 0.95
 
 hpo:
   n_trials: 20
   search_space:
     min_probability: [0.01, 0.3]
-    backtrack_count:
+    backtrack_count: [1, 3]
 ```
 
 **2. Run the Benchmark**

@@ -1,6 +1,8 @@
 # pylint: disable=missing-module-docstring
 
 from unittest.mock import MagicMock, call
+
+import pytest
 from lm_eval.api.instance import Instance
 
 from backtracking_llm.benchmark.model import BacktrackingLM
@@ -9,6 +11,13 @@ from backtracking_llm.decision import Never
 # pylint: disable=redefined-outer-name
 # pylint: disable=protected-access
 # pylint: disable=missing-function-docstring
+
+
+def make_request(prompt, gen_kwargs):
+    return Instance(request_type='generate_until',
+                    doc={},
+                    arguments=(prompt, gen_kwargs),
+                    idx=0)
 
 
 class TestBacktrackingLM:
@@ -23,44 +32,50 @@ class TestBacktrackingLM:
         assert model.model is mock_generator.model
         assert model.tokenizer is mock_generator.tokenizer
 
-    def test_generate_until_calls_generator_correctly(
-            self, mock_generator: MagicMock):
-        requests = [
-            Instance(request_type='generate_until',
-                     doc={},
-                     arguments=('prompt1', {
-                         'until': ['stop1'],
-                         'max_gen_toks': 100
-                     }),
-                     idx=0),
-            Instance(request_type='generate_until',
-                     doc={},
-                     arguments=('prompt2', {
-                         'until': None,
-                         'max_gen_toks': 50
-                     }),
-                     idx=1)
-        ]
+    def test_generate_until_passes_request_settings(self,
+                                                    mock_generator: MagicMock):
         operator = Never()
-        model = BacktrackingLM(generator=mock_generator,
-                               operator=operator,
-                               batch_size=1)
+        model = BacktrackingLM(generator=mock_generator, operator=operator)
 
-        results = model.generate_until(requests)
+        results = model.generate_until([
+            make_request(
+                'prompt1', {
+                    'until': ['stop1'],
+                    'max_gen_toks': 100,
+                    'temperature': 0.7,
+                    'top_p': 0.9
+                }),
+            make_request('prompt2', {
+                'until': None,
+                'max_gen_toks': 50,
+                'do_sample': False
+            })
+        ])
 
         assert results == [' a generated response.', ' a generated response.']
-        expected_calls = [
+        assert mock_generator.generate.call_args_list == [
             call(prompt='prompt1',
                  operator=operator,
                  max_new_tokens=100,
-                 stop_sequences=['stop1']),
+                 stop_sequences=['stop1'],
+                 temperature=0.7,
+                 top_p=0.9),
             call(prompt='prompt2',
                  operator=operator,
                  max_new_tokens=50,
-                 stop_sequences=None)
+                 stop_sequences=[],
+                 temperature=0.0)
         ]
-        mock_generator.generate.assert_has_calls(expected_calls)
-        assert mock_generator.generate.call_count == 2
+
+    def test_generate_until_accepts_single_stop_string(
+            self, mock_generator: MagicMock):
+        model = BacktrackingLM(generator=mock_generator)
+
+        model.generate_until([make_request('prompt', {'until': 'Question:'})])
+
+        assert mock_generator.generate.call_args.kwargs['stop_sequences'] == [
+            'Question:'
+        ]
 
     def test_generate_until_with_no_requests(self, mock_generator: MagicMock):
         model = BacktrackingLM(generator=mock_generator)
@@ -68,51 +83,10 @@ class TestBacktrackingLM:
         assert not results
         mock_generator.generate.assert_not_called()
 
-    def test_generate_until_handles_generator_exception(
+    def test_generate_until_does_not_hide_generation_errors(
             self, mock_generator: MagicMock):
-        mock_generator.generate.side_effect = ValueError('Test Exception')
-        requests = [
-            Instance(request_type='generate_until',
-                     doc={},
-                     arguments=('prompt1', {
-                         'until': None,
-                         'max_gen_toks': 100
-                     }),
-                     idx=0)
-        ]
+        mock_generator.generate.side_effect = RuntimeError('out of memory')
         model = BacktrackingLM(generator=mock_generator)
 
-        results = model.generate_until(requests)
-
-        assert results == ['GENERATION_ERROR']
-        mock_generator.generate.assert_called_once()
-
-    def test_generate_until_handles_request_with_empty_args(
-            self, mock_generator: MagicMock):
-        requests = [
-            Instance(request_type='generate_until', doc={}, arguments=(), idx=0)
-        ]
-        model = BacktrackingLM(generator=mock_generator)
-
-        results = model.generate_until(requests)
-
-        assert results == ['GENERATION_ERROR']
-        mock_generator.generate.assert_not_called()
-
-    def test_generate_until_handles_malformed_request_args(
-            self, mock_generator: MagicMock):
-        requests = [
-            Instance(request_type='generate_until',
-                     doc={},
-                     arguments=('a prompt', 'not-a-dictionary'),
-                     idx=0)
-        ]
-        operator = Never()
-        model = BacktrackingLM(generator=mock_generator, operator=operator)
-
-        model.generate_until(requests)
-
-        mock_generator.generate.assert_called_once_with(prompt='a prompt',
-                                                        operator=operator,
-                                                        max_new_tokens=128,
-                                                        stop_sequences=None)
+        with pytest.raises(RuntimeError, match='out of memory'):
+            model.generate_until([make_request('prompt', {'until': None})])

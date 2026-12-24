@@ -40,9 +40,20 @@ class Evaluator:
         lm = BacktrackingLM(generator=generator, operator=operator)
 
         gen_kwargs = {
-            'max_gen_toks': generation_config.max_new_tokens,
-            'temperature': generation_config.temperature,
-            'top_k': generation_config.top_k,
+            'max_gen_toks':
+                generation_config.max_new_tokens,
+            'do_sample':
+                generation_config.temperature > 0,
+            'temperature':
+                generation_config.temperature,
+            'top_k':
+                generation_config.top_k,
+            'top_p':
+                generation_config.top_p,
+            'backtrack_every_n':
+                generation_config.backtrack_every_n,
+            'max_backtracks_per_position':
+                generation_config.max_backtracks_per_position,
         }
 
         results = lm_eval.simple_evaluate(model=lm,

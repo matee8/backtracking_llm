@@ -16,11 +16,17 @@ class GenerationConfig:
             top-k-filtering.
         backtrack_every_n: The frequency (in tokens) at which the decision
             operator may trigger backtracking.
+        top_p: Sample only from the most likely tokens whose probabilities add
+            up to this value. A value of 1 disables it.
+        max_backtracks_per_position: How many times generation may return to the
+            same position.
     """
     max_new_tokens: int = 100
     temperature: float = 1.0
     top_k: int = 50
     backtrack_every_n: int = 1
+    top_p: float = 1.0
+    max_backtracks_per_position: int = 5
 
 
 @dataclasses.dataclass
@@ -34,8 +40,7 @@ class EvaluationConfig:
             None, the entire dataset is used.
         output_dir: The directory where evaluation results will be saved.
     """
-    tasks: List[Union[str, Dict,
-                      object]] = dataclasses.field(default_factory=List)
+    tasks: List[Union[str, Dict, object]]
     num_fewshot: int = 0
     limit: Optional[int] = None
     output_dir: str = 'benchmark_results'
@@ -84,6 +89,5 @@ class BenchmarkingConfig:
     run_baseline: bool = True
     generation: GenerationConfig = dataclasses.field(
         default_factory=GenerationConfig)
-    evaluation: EvaluationConfig = dataclasses.field(
-        default_factory=EvaluationConfig)
+    evaluation: EvaluationConfig = dataclasses.field(kw_only=True)
     hpo: Optional[HPOConfig] = None

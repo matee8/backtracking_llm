@@ -202,7 +202,7 @@ interrupted, start it again with the same configuration to continue. Delete that
 directory to generate everything again, for example after changing a policy file
 that an operator loads.
 
-To load a model in 4 bits, install `bitsandbytes` and add:
+To load a model in 4 bits, add:
 
 ```yaml
 model_kwargs:

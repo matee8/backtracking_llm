@@ -49,7 +49,7 @@ class RollbackCache(DynamicCache):
 
         self.layers = [
             DynamicLayer()
-            if type(layer) is DynamicSlidingWindowLayer else layer
+            if layer.__class__ is DynamicSlidingWindowLayer else layer
             for layer in self.layers
         ]
         self._length = 0

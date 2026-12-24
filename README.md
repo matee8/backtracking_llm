@@ -281,6 +281,12 @@ device: "cuda"
 env:
   max_backtrack: 5
   max_seq_length: 128
+  # Use the same settings as for generation with the trained policy
+  temperature: 0.7
+  top_k: 20
+  top_p: 0.8
+  # For prompts that turn thinking on: score only the text after this token
+  # think_end_token: "</think>"
 
 training:
   total_timesteps: 10000

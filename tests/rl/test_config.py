@@ -141,7 +141,7 @@ class TestTrainingConfig:
         assert config.n_steps == 2048
         assert config.batch_size == 64
         assert config.n_epochs == 10
-        assert config.gamma == 0.99
+        assert config.gamma == 0.999
         assert config.ent_coef == 0.01
         assert config.seed is None
 

@@ -53,11 +53,15 @@ class RLTrainer:
 
         def session_factory(prompt: str) -> GenerationSession:
             """Creates a new GenerationSession for each episode."""
-            return GenerationSession(
-                model=self.generator.model,
-                tokenizer=self.generator.tokenizer,
-                prompt=prompt,
-                max_new_tokens=self.config.env.max_seq_length)
+            env_config = self.config.env
+            return GenerationSession(model=self.generator.model,
+                                     tokenizer=self.generator.tokenizer,
+                                     prompt=prompt,
+                                     max_new_tokens=env_config.max_seq_length,
+                                     temperature=env_config.temperature,
+                                     top_k=env_config.top_k,
+                                     top_p=env_config.top_p,
+                                     think_end_token=env_config.think_end_token)
 
         env = BacktrackingEnv(session_factory=session_factory,
                               prompt_provider=prompt_provider,

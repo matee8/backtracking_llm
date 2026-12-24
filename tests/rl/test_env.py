@@ -275,3 +275,22 @@ def test_each_episode_is_scored_with_its_own_example(make_session, mock_judge,
     assert prompts == ['first', 'second']
     assert [call.args[0] for call in mock_judge.score.call_args_list
            ] == examples
+
+
+def test_text_without_answer_is_penalized(make_session, mock_shaper):
+    judge = MagicMock()
+
+    def factory(prompt):
+        session = make_session(prompt)
+        session.tokenizer.decode.side_effect = lambda *_, **__: ''
+        return session
+
+    env = BacktrackingEnv(factory, PROMPTS, judge, mock_shaper,
+                          EnvConfig(max_seq_length=1))
+    env.reset()
+
+    _, reward, terminated, truncated, _ = env.step(0)
+
+    assert terminated or truncated
+    assert reward == pytest.approx(0.1 - 1.0)
+    judge.score.assert_not_called()

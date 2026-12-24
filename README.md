@@ -95,6 +95,19 @@ To train custom RL policies, install the `[rl]` extra.
 pip install "backtracking-llm[rl]"
 ```
 
+### Qwen3.5 on a GPU
+
+Loading Qwen3.5 on a GPU can fail with `ImportError: cannot import name 'extra'
+from 'triton.experimental.gluon.language'`. By default, `transformers` downloads
+optimized GPU code, which does not work with the `triton` version that PyTorch
+2.8 installs. Turn it off before you start Python:
+
+```bash
+export USE_HUB_KERNELS=NO
+```
+
+Warnings about slower reference implementations are then expected.
+
 ## Quickstart
 
 ### 1. Interactive Chat (CLI)

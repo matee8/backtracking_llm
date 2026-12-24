@@ -539,6 +539,24 @@ def test_backtrack_restores_state_before_removed_tokens(make_operator,
     assert feed(op, LATER_STEPS) == expected
 
 
+def test_probability_trend_backtrack_removes_out_of_bounds_position():
+    op = ProbabilityTrend(window_size=4, drop_threshold=0.5)
+    feed(op, [(0.9, 'a'), (0.9, 'b')])
+    op(torch.zeros(2), torch.tensor([0.5, 0.5]), 99, 'x')
+
+    op.backtrack(1)
+
+    assert feed(op, [(0.1, 'c')]) == [1]
+
+
+def test_probability_trend_ignores_out_of_bounds_positions_in_average():
+    op = ProbabilityTrend(window_size=4, drop_threshold=0.5)
+    feed(op, [(0.9, 'a'), (0.9, 'b')])
+    op(torch.zeros(2), torch.tensor([0.5, 0.5]), 99, 'x')
+
+    assert feed(op, [(0.8, 'c'), (0.1, 'd')]) == [0, 1]
+
+
 @pytest.mark.parametrize('make_operator', STATEFUL_OPERATORS)
 def test_reset_restores_initial_state(make_operator):
     steps = KEPT_STEPS + LATER_STEPS

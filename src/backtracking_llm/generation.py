@@ -155,17 +155,21 @@ class GenerationSession:
         context_manager = (torch.inference_mode() if hasattr(
             torch, 'inference_mode') else torch.no_grad())
 
+        # A failed model call can leave the cache partly updated, so it is only
+        # kept after the call succeeds.
+        cache, self._cache = self._cache, None
         new_input_ids = self._input_ids[:, -1:]
-        if self._cache is None:
-            self._cache = RollbackCache(self.model.config)
+        if cache is None:
+            cache = RollbackCache(self.model.config)
             new_input_ids = self._input_ids
 
         with context_manager:
             outputs = self.model(input_ids=new_input_ids,
-                                 past_key_values=self._cache,
+                                 past_key_values=cache,
                                  use_cache=True)
             next_token_logits = outputs.logits[:, -1, :]
-            self._cache.save(self._input_ids.shape[1])
+            cache.save(self._input_ids.shape[1])
+        self._cache = cache
 
         if self.temperature > 0:
             next_token_logits = next_token_logits / self.temperature
@@ -385,7 +389,7 @@ class Generator:
                 guarantees termination. Must be a positive integer.
 
         Returns:
-            The generated text, including the initial prompt.
+            The generated text, without the prompt.
 
         Raises:
             ValueError: If `backtrack_every_n` or `max_backtracks_per_position`

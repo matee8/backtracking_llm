@@ -138,6 +138,22 @@ def test_backtrack_does_not_process_kept_tokens_again(model, make_session):
     assert lengths == [1, 1]
 
 
+@pytest.mark.parametrize('n_steps', [0, 3])
+def test_step_can_be_retried_after_model_fails(model, make_session, n_steps):
+    session = make_session(model)
+    play(session, [(n_steps, 0)])
+
+    def fail(*_):
+        raise RuntimeError('out of memory')
+
+    hook = model.lm_head.register_forward_pre_hook(fail)
+    with pytest.raises(RuntimeError, match='out of memory'):
+        session.step()
+    hook.remove()
+
+    assert_next_step_matches_uncached_model(session)
+
+
 def test_rollback_fails_for_layers_it_cannot_restore(monkeypatch):
     cache = cache_lib.RollbackCache(CONFIGS['full']())
     cache.save(8)

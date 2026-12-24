@@ -54,7 +54,7 @@ class Operator(Protocol):
 
         Operators with internal state should revert their state as if
         the last n_tokens were never generated. Stateless operators
-        can leave this method empty or not implement it at all.
+        can leave this method empty.
 
         Args:
             n_tokens: Number of tokens removed from the end.
@@ -446,7 +446,7 @@ class ProbabilityTrend:
         self.window_size = window_size
         self.drop_threshold = drop_threshold
         self.backtrack_count = backtrack_count
-        self._history: List[float] = []
+        self._history: List[Optional[float]] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
@@ -458,12 +458,13 @@ class ProbabilityTrend:
                 'Chosen token position %d is out of bounds for '
                 'probability tensor of size %d.', position,
                 probabilities.shape[0])
+            self._history.append(None)
             return 0
 
         current_probability = probabilities[position].item()
         backtrack = False
 
-        window = self._history[-self.window_size:]
+        window = [p for p in self._history[-self.window_size:] if p is not None]
         if len(window) >= self.window_size // 2:
             historical_mean = sum(window) / len(window)
             threshold = historical_mean * self.drop_threshold

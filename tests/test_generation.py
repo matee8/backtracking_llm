@@ -4,8 +4,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 import torch
-from transformers import (DynamicCache, LlamaConfig, LlamaForCausalLM,
-                          PreTrainedModel, PreTrainedTokenizer)
+from transformers import (LlamaConfig, LlamaForCausalLM, PreTrainedModel,
+                          PreTrainedTokenizer)
 
 from backtracking_llm.generation import Generator, GenerationSession
 from backtracking_llm.decision import (EntropyThreshold, LogitThreshold,
@@ -23,8 +23,6 @@ def mock_model():
     model = MagicMock()
     model.device = 'cpu'
     model.return_value.logits = torch.randn(1, 1, 10)
-    model.return_value.past_key_values = MagicMock(spec=DynamicCache)
-    model.config.vocab_size = 32000
     model.generation_config.eos_token_id = None
     return model
 
@@ -89,8 +87,8 @@ def test_generate_stops_at_eos_token(mock_model, mock_tokenizer):
     logits_second[0, 0, 9] = 10.0
     mock_model.return_value.logits = logits_second
     mock_model.side_effect = [
-        MagicMock(logits=logits_first, past_key_values=None),
-        MagicMock(logits=logits_second, past_key_values=Mock()),
+        MagicMock(logits=logits_first),
+        MagicMock(logits=logits_second),
     ]
 
     generator = Generator(mock_model, mock_tokenizer)
@@ -117,7 +115,6 @@ def test_generate_applies_backtracking(mock_model, mock_tokenizer):
     mock_tokenizer.eos_token_id = None
     mock_model.return_value.logits = torch.full((1, 1, 10), -10.0)
     mock_model.return_value.logits[0, 0, 5] = 10.0
-    mock_model.return_value.past_key_values.get_seq_length.return_value = 10
 
     mock_operator = Mock(spec=Operator)
     mock_operator.side_effect = [0, 1, 0, 0, 0]
@@ -138,7 +135,6 @@ def test_generate_discards_token_on_clipped_backtrack(mock_model,
                                                       mock_tokenizer):
     mock_model.return_value.logits = torch.full((1, 1, 10), -10.0)
     mock_model.return_value.logits[0, 0, 5] = 10.0
-    mock_model.return_value.past_key_values.get_seq_length.return_value = 10
 
     mock_operator = Mock(spec=Operator)
     mock_operator.side_effect = [2, 0]
@@ -229,7 +225,6 @@ def test_call_is_alias_for_generate(mock_model, mock_tokenizer):
 def test_generate_caps_top_k_at_vocab_size(mock_topk, mock_model,
                                            mock_tokenizer):
     vocab_size = 30
-    mock_model.config.vocab_size = vocab_size
 
     requested_top_k = 100
 
@@ -249,14 +244,12 @@ def test_generate_stops_on_single_token_stop_sequence(mock_model,
                                                       mock_tokenizer):
     token_sequence = [5, 6, 7, 8]
     side_effects = []
-    test_vocab_size = 10
     for token_id in token_sequence:
         logits = torch.full((1, 1, 10), -10.0)
         logits[0, 0, token_id] = 10.0
-        side_effects.append(MagicMock(logits=logits, past_key_values=Mock()))
+        side_effects.append(MagicMock(logits=logits))
 
     mock_model.side_effect = side_effects
-    mock_model.config.vocab_size = test_vocab_size
 
     def decode_side_effect(ids, skip_special_tokens=True):
         _ = skip_special_tokens
@@ -282,10 +275,9 @@ def test_generate_stops_on_multi_token_stop_sequence(mock_model,
     for token_id in token_sequence:
         logits = torch.full((1, 1, 10), -10.0)
         logits[0, 0, token_id] = 10.0
-        side_effects.append(MagicMock(logits=logits, past_key_values=Mock()))
+        side_effects.append(MagicMock(logits=logits))
 
     mock_model.side_effect = side_effects
-    mock_model.config.vocab_size = 10
 
     decode_outputs = ['token5', 'token5 User:', 'token5 User: t7']
     mock_tokenizer.decode.side_effect = decode_outputs
@@ -306,7 +298,6 @@ def test_generate_applies_temperature_scaling_to_logits(mock_topk, mock_model,
                                                         mock_tokenizer):
     original_logits = torch.tensor([[[0.0, 2.0, 4.0]]])
     mock_model.return_value.logits = original_logits
-    mock_model.config.vocab_size = 3
 
     mock_topk.return_value = (torch.tensor([[1.0]]), torch.tensor([[2]]))
 
@@ -326,7 +317,6 @@ def test_generate_skips_temperature_scaling_when_zero(mock_topk, mock_model,
                                                       mock_tokenizer):
     original_logits = torch.tensor([[[0.0, 2.0, 4.0]]])
     mock_model.return_value.logits = original_logits
-    mock_model.config.vocab_size = 3
     mock_topk.return_value = (torch.tensor([[1.0]]), torch.tensor([[2]]))
 
     temperature = 0.0
@@ -344,10 +334,8 @@ def test_generation_session_exists_and_is_callable():
 
 
 def test_generation_session_backtrack_method(mock_model, mock_tokenizer):
-    mock_model.return_value.past_key_values.get_seq_length.return_value = 10
     original_logits = torch.tensor([[[0.0, 2.0, 4.0]]])
     mock_model.return_value.logits = original_logits
-    mock_model.config.vocab_size = 3
     session = GenerationSession(mock_model,
                                 mock_tokenizer,
                                 prompt='hi',
@@ -365,7 +353,6 @@ def test_generation_session_backtrack_method(mock_model, mock_tokenizer):
 
 def test_generation_session_done_persists_after_backtrack(
         mock_model, mock_tokenizer):
-    mock_model.return_value.past_key_values.get_seq_length.return_value = 10
     session = GenerationSession(mock_model,
                                 mock_tokenizer,
                                 prompt='hi',
@@ -431,45 +418,6 @@ def test_generation_backtrack_returns_on_0_tokens(mock_model, mock_tokenizer,
 
     assert '0 tokens' in caplog.text
     assert shape_before == shape_after
-
-
-@pytest.mark.parametrize('prompt_ids', [[1], [1, 2, 3]])
-@pytest.mark.parametrize('rounds', [
-    [(1, 1)],
-    [(3, 1)],
-    [(3, 3)],
-    [(1, 1), (1, 1), (1, 1)],
-    [(4, 2), (1, 2), (2, 3)],
-])
-def test_generation_after_backtrack_matches_uncached_model(
-        tiny_model, mock_tokenizer, prompt_ids, rounds):
-    mock_tokenizer.eos_token_id = -1
-    mock_tokenizer.return_value.input_ids = torch.tensor([prompt_ids])
-    session = GenerationSession(tiny_model,
-                                mock_tokenizer,
-                                prompt='hi',
-                                top_k=32)
-
-    for n_steps, n_backtrack in rounds:
-        for _ in range(n_steps):
-            session.step()
-        session.backtrack(n_backtrack)
-
-    context = session.token_ids
-    result = session.step()
-
-    with torch.no_grad():
-        logits = tiny_model(input_ids=context, use_cache=False).logits[0, -1]
-    allowed = [
-        i for i in range(32)
-        if i not in session._banned_token_ids[context.shape[1]]
-    ]
-    expected = torch.softmax(logits[allowed],
-                             dim=-1).sort(descending=True).values
-    torch.testing.assert_close(result.probabilities,
-                               expected,
-                               rtol=0,
-                               atol=1e-5)
 
 
 def test_generation_is_greedy_when_temperature_is_zero(tiny_model,

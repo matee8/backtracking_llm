@@ -14,7 +14,7 @@ from transformers import (AutoModelForCausalLM, Gemma4TextConfig, Lfm2Config,
 from backtracking_llm import cache as cache_lib
 from backtracking_llm.generation import GenerationSession
 
-PROMPT_IDS = [1, 2, 3, 4, 5, 6]
+PROMPT_IDS = (1, 2, 3, 4, 5, 6)
 
 COMMON = {
     'vocab_size': 32,
@@ -71,11 +71,11 @@ def model(request):
 @pytest.fixture
 def make_session():
 
-    def factory(model):
+    def factory(model, prompt_ids=PROMPT_IDS):
         tokenizer = MagicMock()
         tokenizer.eos_token_id = None
         tokenizer.return_value.to.return_value.input_ids = torch.tensor(
-            [PROMPT_IDS])
+            [prompt_ids])
         return GenerationSession(model, tokenizer, prompt='hi', top_k=32)
 
     return factory
@@ -121,6 +121,16 @@ def test_generation_after_backtrack_matches_uncached_model(
 
     for _ in range(3):
         assert_next_step_matches_uncached_model(session)
+
+
+@pytest.mark.parametrize('n_tokens', [1, 3])
+def test_backtrack_to_one_token_prompt_matches_uncached_model(
+        model, make_session, n_tokens):
+    session = make_session(model, prompt_ids=(1,))
+
+    play(session, [(n_tokens, n_tokens)])
+
+    assert_next_step_matches_uncached_model(session)
 
 
 def test_backtrack_does_not_process_kept_tokens_again(model, make_session):

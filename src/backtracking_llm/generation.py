@@ -119,8 +119,6 @@ class GenerationSession:
         self._banned_token_ids: DefaultDict[int, Set[int]] = defaultdict(set)
         self._backtracks_per_position: Counter[int] = Counter()
 
-        self._current_output: Optional[str] = None
-
         if operator is not None:
             operator.reset()
 
@@ -152,9 +150,6 @@ class GenerationSession:
         if self._done:
             raise RuntimeError('Cannot step: generation is already done.')
 
-        context_manager = (torch.inference_mode() if hasattr(
-            torch, 'inference_mode') else torch.no_grad())
-
         # A failed model call can leave the cache partly updated, so it is only
         # kept after the call succeeds.
         cache, self._cache = self._cache, None
@@ -163,7 +158,7 @@ class GenerationSession:
             cache = RollbackCache(self.model.config)
             new_input_ids = self._input_ids
 
-        with context_manager:
+        with torch.inference_mode():
             outputs = self.model(input_ids=new_input_ids,
                                  past_key_values=cache,
                                  use_cache=True)

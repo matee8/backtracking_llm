@@ -12,7 +12,6 @@ from backtracking_llm.decision import (Operator, EntropyThreshold,
 
 # pylint: disable=redefined-outer-name
 # pylint: disable=missing-class-docstring
-# pylint: disable=protected-access
 
 
 @pytest.fixture
@@ -481,28 +480,6 @@ def test_operator_protocol_has_state_methods(method):
     assert hasattr(Operator, method)
 
 
-class TestProbabilityTrendBacktrack:
-
-    def test_backtrack_removes_from_history(self):
-        op = ProbabilityTrend(window_size=5)
-        logits = torch.tensor([1.0, 2.0, 3.0, 4.0])
-        probs = torch.tensor([0.1, 0.2, 0.3, 0.4])
-
-        op(logits, probs, 0, 'a')
-        op(logits, probs, 0, 'b')
-        op(logits, probs, 0, 'c')
-        assert len(op._history) == 3
-
-        op.backtrack(2)
-        assert len(op._history) == 1
-
-        op.backtrack(1)
-        assert len(op._history) == 0
-
-        op.backtrack(10)
-        assert len(op._history) == 0
-
-
 def feed(op, steps):
     """Feeds (probability, token) pairs to an operator, returns its results."""
     return [
@@ -537,6 +514,18 @@ def test_backtrack_restores_state_before_removed_tokens(make_operator,
     op.backtrack(n_removed)
 
     assert feed(op, LATER_STEPS) == expected
+
+
+@pytest.mark.parametrize('make_operator', STATEFUL_OPERATORS)
+def test_backtrack_past_first_token_restores_initial_state(make_operator):
+    steps = KEPT_STEPS + LATER_STEPS
+    expected = feed(make_operator(), steps)
+
+    op = make_operator()
+    feed(op, REMOVED_STEPS)
+    op.backtrack(10)
+
+    assert feed(op, steps) == expected
 
 
 def test_probability_trend_backtrack_removes_out_of_bounds_position():

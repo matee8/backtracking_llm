@@ -39,6 +39,8 @@ This is managed by two primary components:
     loop to standard LLM inference.
 -   Pluggable Decision Operators: A collection of built-in rules for controlling
     backtracking, from simple probability thresholds to n-gram overlap detection.
+-   Batched Generation: Several prompts are processed at the same time, and each
+    one backtracks independently.
 -   High-Level Chat Pipeline: A stateless `ChatPipeline` that correctly handles
     multi-turn conversations using model-specific chat templates.
 -   Robust Benchmarking Suite: A complete, configuration-driven pipeline for
@@ -47,13 +49,15 @@ This is managed by two primary components:
     -   Integrates with `lm-evaluation-harness` to run on standard NLP tasks.
     -   Includes hyperparameter optimization with `optuna` to find the best
         `Operator` settings.
+    -   Continues interrupted runs, and supports thinking models and 4-bit
+        quantization.
 
 -   Reinforcement Learning (RL) Training: Train custom backtracking policies
     using PPO.
 
     -   Uses `stable-baselines3` to train an agent that observes generation
         statistics (entropy, confidence, repetition).
-    -   Supports "LLM-as-a-Judge" rewards (e.g., GPT-4 scoring) and intermediate
+    -   Rewards correct answers, or scores from an LLM judge, with intermediate
         reward shaping.
 
 -   Interactive CLI: A user-friendly command-line interface (`backtracking-llm`)
@@ -143,6 +147,56 @@ print(f"\nPrompt: {prompt}")
 print(f"Completion: {completion}")
 ```
 
+`generate` also accepts `temperature` (0 always selects the most likely token),
+`top_k`, `top_p`, `stop_sequences` and `seed`. For models that think first, pass
+`think_end_token`, e.g. `</think>`, to leave the reasoning out of the result.
+
+To process several prompts at the same time, use `generate_batch`. It takes the
+same options:
+
+```python
+completions = generator.generate_batch(
+    ['Once upon a time', 'The capital of France is'],
+    batch_size=2,
+    operator=repetition_operator,
+    max_new_tokens=50
+)
+```
+
+After a backtrack, the first removed token cannot be chosen again at its
+position until an earlier token changes. Generation returns to the same position
+at most `max_backtracks_per_position` times (5 by default), so it always ends.
+
+### 3. Custom Operators
+
+An operator is any object with these three methods:
+
+```python
+class LongTokenLimit:
+    """Removes a token if there are too many long ones."""
+
+    def __init__(self, max_long_tokens=20):
+        self.max_long_tokens = max_long_tokens
+        self._tokens = []
+
+    def __call__(self, logits, probabilities, position, token):
+        """Returns how many tokens to remove, or 0."""
+        self._tokens.append(token)
+        n_long = sum(len(token) > 8 for token in self._tokens)
+        return 1 if n_long > self.max_long_tokens else 0
+
+    def backtrack(self, n_tokens):
+        """Reverts the state when tokens are removed."""
+        del self._tokens[max(0, len(self._tokens) - n_tokens):]
+
+    def reset(self):
+        """Clears the state before a new generation."""
+        self._tokens.clear()
+```
+
+Only change the state for removed tokens in `backtrack`, because a request to
+backtrack may be ignored.
+
 ## Benchmarking
 
 The library includes a powerful command-line script for running reproducible
@@ -201,6 +255,19 @@ Every finished response is saved in its `responses` directory. If a run is
 interrupted, start it again with the same configuration to continue. Delete that
 directory to generate everything again, for example after changing a policy file
 that an operator loads.
+
+For a model that thinks before it answers, turn thinking on and name the token
+that ends it. Only the text after this token is scored:
+
+```yaml
+evaluation:
+  tasks: ["aime25"]
+  apply_chat_template: true
+  enable_thinking: true
+  think_end_token: "</think>"
+```
+
+Only tasks that generate text are supported.
 
 The tasks `ifbench` and `livecodebench_v6` need their official scorers. The
 runner saves the responses in the right format, but no score. Use the scorers
@@ -326,12 +393,17 @@ from backtracking_llm.rl.operators import RlPolicyOperator
 
 generator = Generator.from_pretrained('Qwen/Qwen2.5-0.5B-Instruct')
 
-rl_operator = RlPolicyOperator(policy_path=Path('rl_output/policy.zip'))
+# Use the `max_seq_length` and the sampling settings from training
+rl_operator = RlPolicyOperator(policy_path=Path('rl_output/policy.zip'),
+                               max_seq_length=128)
 
 completion = generator.generate(
     'Once upon a time',
     operator=rl_operator,
-    max_new_tokens=100
+    max_new_tokens=100,
+    temperature=0.7,
+    top_k=20,
+    top_p=0.8
 )
 ```
 
@@ -347,8 +419,9 @@ Check the `examples/` directory for runnable scripts:
 
 ## Available Backtracking Operators
 
-You can pass any of these operators to the `Generator` or select them in the CLI
-via the `--operator` flag.
+You can pass any of these operators to the `Generator`. The CLI option
+`--operator` accepts all of them except `RlPolicyOperator`, in lowercase with
+underscores, e.g. `ngram_overlap`.
 
 | Operator                  | Description                                                                  |
 | ------------------------- | ---------------------------------------------------------------------------- |

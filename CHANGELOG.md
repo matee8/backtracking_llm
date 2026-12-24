@@ -8,6 +8,95 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+**Repeat benchmarks from earlier versions.** They ignored the configured
+`temperature`, `top_k` and `backtrack_every_n`, and always sampled with a
+temperature of 1.0 and a `top_k` of 50. Generations that failed were scored as
+wrong answers.
+
+### Migration
+
+-   Use Python 3.11 or newer, `transformers` 5.27 to 5.39 and `torch` 2.6 or
+    newer.
+-   Add a `reset()` method to custom operators. It is called before every
+    generation and must clear all state. `backtrack()` is now required too.
+-   In custom operators, only revert state in `backtrack()`, because a requested
+    backtrack may be ignored. Operators are now called for every token, whatever
+    the value of `backtrack_every_n`.
+-   Pass `evaluation` to `BenchmarkingConfig` as a keyword argument, with at
+    least one task. Both are now required.
+-   Choose benchmark tasks that generate text. Tasks that compare likelihoods,
+    such as most multiple-choice tasks, are rejected, because backtracking never
+    affected their scores.
+-   Train RL policies again, because observations now have five values. Remove
+    `policy_type` from RL configurations.
+-   Provide RL prompts with answers in a `.jsonl` file, or configure a `judge`.
+    There is no default LLM judge any more.
+-   Custom judges receive an `Example` as the first argument of `score()`,
+    prompt providers return `Example` objects, and `BacktrackingEnv` takes a
+    `prompt_provider`.
+
+### Added
+
+-   Batched generation with `Generator.generate_batch()` and `stream_batch()`.
+    Every prompt backtracks independently.
+-   Support for models with sliding window, recurrent and convolutional layers,
+    such as Qwen3.5.
+-   `CycleRepetition` operator, which stops loops of any length, and
+    `WindowedSurprisal` operator, which removes unlikely spans of tokens.
+-   Generation options `top_p`, `seed`, `think_end_token` and
+    `max_backtracks_per_position`, and the CLI option `--top-p`.
+-   Benchmark options `apply_chat_template`, `enable_thinking`,
+    `think_end_token`, `batch_size` and `seed`.
+-   Benchmarks save every finished response, so an interrupted run can continue.
+-   Benchmark tasks `ifbench` and `livecodebench_v6`, which save responses for
+    the official scorers.
+-   Loading models in 4 bits for benchmarks with `bitsandbytes`.
+-   RL rewards for correct answers, without an LLM.
+-   RL options `temperature`, `top_k`, `top_p` and `think_end_token`, and
+    checkpoints during training.
+
+### Changed
+
+-   The first removed token cannot be chosen again at its position until an
+    earlier token changes. Generation returns to the same position at most
+    `max_backtracks_per_position` times, so it always ends.
+-   RL training uses PPO with a small MLP instead of a recurrent policy, and a
+    default `gamma` of 0.999.
+-   RL episodes end after at most twice `max_seq_length` steps, and policies see
+    the probability of the chosen token.
+-   The LLM judge sees the prompt, and uses the retries of the OpenAI client.
+-   A failed generation or tuning trial stops a benchmark instead of counting as
+    a bad score. A wrong operator name or tuning task is reported before the
+    model is loaded.
+-   Benchmark models are loaded directly onto `device`.
+-   Operators are dataclasses.
+
+### Removed
+
+-   `SB3LstmWrapper` and the dependencies `sb3-contrib` and `tenacity`.
+
+### Fixed
+
+-   A temperature of 0 now always selects the most likely token. It sampled with
+    a temperature of 1.0 before.
+-   The prompt was processed twice after all generated tokens were removed,
+    which changed the following text.
+-   Generation now stops at every end token of a model, not only at the one of
+    its tokenizer.
+-   Prompts with a chat template no longer start with two BOS tokens.
+-   Operators kept state from earlier generations, and did not restore it
+    correctly after backtracking.
+-   `NGramOverlap` forgot every n-gram after backtracking.
+-   A `top_k` of 1 crashed operators.
+-   Trained RL policies could not be used for generation, because they were
+    saved and loaded with different algorithms.
+-   RL training crashed with `device: auto`, and stopped at random during the
+    environment check.
+-   The settings `judge_prompt_template` and `max_retries` had no effect.
+-   The LLM judge read "Based on 3 criteria: 8/10" as a score of 3.
+
 ## [0.3.1] - 2025-12-01
 
 ### Added
@@ -88,10 +177,11 @@ and this project adheres to
 - Stateless `ChatPipeline` for easy, multi-turn conversational interactions.
 - Interactive `backtracking-llm` CLI for local-first chatting.
 
-[Unreleased]: https://github.com/matee8/backtracking_llm/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/matee8/backtracking_llm/compare/v0.4.0...HEAD
 [0.1.0]: https://github.com/matee8/backtracking_llm/releases/tag/v0.1.0
 [0.2.0]: https://github.com/matee8/backtracking_llm/releases/tag/v0.2.0
 [0.2.1]: https://github.com/matee8/backtracking_llm/releases/tag/v0.2.1
 [0.2.2]: https://github.com/matee8/backtracking_llm/releases/tag/v0.2.2
 [0.3.0]: https://github.com/matee8/backtracking_llm/releases/tag/v0.3.0
 [0.3.1]: https://github.com/matee8/backtracking_llm/releases/tag/v0.3.1
+[0.4.0]: https://github.com/matee8/backtracking_llm/releases/tag/v0.4.0

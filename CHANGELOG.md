@@ -35,7 +35,7 @@ wrong answers.
     There is no default LLM judge any more.
 -   Custom judges receive an `Example` as the first argument of `score()`,
     prompt providers return `Example` objects, and `BacktrackingEnv` takes a
-    `prompt_provider`.
+    `prompt_provider`. Its sessions must stop after `max_seq_length` new tokens.
 
 ### Added
 
@@ -75,6 +75,7 @@ wrong answers.
 
 ### Removed
 
+-   `MockJudge`, which was only meant for tests.
 -   `SB3LstmWrapper` and the dependencies `sb3-contrib` and `tenacity`.
 
 ### Fixed

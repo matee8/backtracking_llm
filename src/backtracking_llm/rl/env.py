@@ -46,7 +46,8 @@ class BacktrackingEnv(Env):
         """Initialize environment.
 
         Args:
-            session_factory: Callable returning a fresh session for a prompt
+            session_factory: Callable returning a fresh session for a prompt.
+                The session must stop after `max_seq_length` new tokens.
             prompt_provider: Supplies the prompt and answer of each episode
             judge: Scores the text at the end of each episode
             shaper: The reward shaper for calculating intermediate rewards.
@@ -92,7 +93,6 @@ class BacktrackingEnv(Env):
 
         if seed is not None:
             torch.manual_seed(seed)
-            np.random.seed(seed)
 
         if self.session is not None:
             del self.session
@@ -121,7 +121,7 @@ class BacktrackingEnv(Env):
             reward: 0.0 until episode end, then judge score
             terminated: Whether generation finished (EOS, max tokens, etc.) or
                 the episode took twice `max_seq_length` steps
-            truncated: Whether episode exceeded max_seq_length
+            truncated: Always False
             info: Empty dict for future metadata
         """
         if self.session is None or self.session.done:
@@ -144,18 +144,17 @@ class BacktrackingEnv(Env):
             history=generated_tokens[-5:].tolist())
         reward = self.shaper(action, observation)
 
-        # Truncated episodes earn the expected future reward on top of the final
-        # score, which would reward a policy for backtracking until the limit.
+        # The step limit does not count as truncation. Truncated episodes earn
+        # the expected future reward on top of the final score, which would
+        # reward a policy for backtracking until the limit.
         out_of_steps = self._step_count >= 2 * self.config.max_seq_length
         terminated = self.session.done or out_of_steps
-        truncated = (self.session.generated_token_count
-                     >= self.config.max_seq_length)
 
         final_score = 0.0
 
-        if terminated or truncated:
+        if terminated:
             generated_text = self.session.get_decoded_text()
-            if not generated_text or not generated_text.strip():
+            if not generated_text.strip():
                 final_score = -1.0
                 logger.info(
                     'Episode end: empty text produced, penalized '
@@ -167,7 +166,7 @@ class BacktrackingEnv(Env):
 
         reward += final_score
 
-        return observation, reward, terminated, truncated, {}
+        return observation, reward, terminated, False, {}
 
     def render(self) -> Optional[str]:
         """Return current generated text for monitoring."""

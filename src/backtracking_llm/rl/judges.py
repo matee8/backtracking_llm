@@ -1,10 +1,9 @@
 """Judge implementations for providing reward signals.
 
-This module provides a judge that checks answers exactly, an optional one that
-asks an LLM, and a mock judge for testing without API dependencies.
+This module provides a judge that checks answers exactly, and an optional one
+that asks an LLM.
 """
 
-import logging
 import re
 from decimal import Decimal
 from typing import Optional, Protocol, runtime_checkable
@@ -13,8 +12,6 @@ from openai import OpenAI
 
 from backtracking_llm.rl.config import JudgeConfig
 from backtracking_llm.rl.data import Example
-
-logger = logging.getLogger(__name__)
 
 _NUMBER = r'(?<!\d)-?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)'
 
@@ -137,11 +134,6 @@ class OpenAIJudge:
             ValueError: If API response cannot be parsed into a numeric score.
             openai.APIError: If API call fails after all retries.
         """
-        if len(text) == 0 or len(text.strip()) == 0:
-            logger.warning(
-                'Empty text provided to judge, returning minimum score.')
-            return 0.0
-
         prompt = self._prompt_template.format(prompt=example.prompt, text=text)
 
         response = self.client.chat.completions.create(
@@ -209,70 +201,3 @@ class OpenAIJudge:
 
         raise ValueError('Could not parse numeric score from judge response: '
                          f'  "{response}".')
-
-
-class MockJudge:
-    """Deterministic mock judge for testing without API calls.
-
-    Scores based on simple heuristics that are fast and deterministic:
-        - Length scoring (penalizes very short and very long texts)
-        - Repetition penalty (penalizes consecutive repeated words)
-        - Baseline score of 5.0
-
-    This judge is designed for unit tests and CI environments where
-    API calls are expensive or unavailable.
-
-    Attributes:
-        base_score: Baseline score for average text.
-        repetition_penalty: Penalty factor for repetitive text.
-    """
-
-    def __init__(self,
-                 base_score: float = 5.0,
-                 repetition_penalty: float = 2.0):
-        """Initialize mock judge.
-
-        Args:
-            base_score: Baseline score for text with no major issues.
-            repetition_penalty: Penalty multiplier for repetitive patterns.
-        """
-        self.base_score = base_score
-        self.repetition_penalty = repetition_penalty
-
-    # pylint: disable-next=unused-argument
-    def score(self, example: Example, text: str) -> float:
-        """Score text deterministically based on heuristics.
-
-        Args:
-            example: The prompt that the text was generated from. Ignored.
-            text: Text to evaluate.
-
-        Returns:
-            Score between 1.0 and 10.0.
-        """
-        if not text or not text.strip():
-            return 1.0
-
-        length = len(text)
-        if length < 20:
-            length_score = 2.0
-        elif length > 1000:
-            length_score = 3.0
-        else:
-            length_score = min(9.0, 3.0 + (length / 100.0))
-
-        words = text.lower().split()
-        max_repeat = 1
-        current_repeat = 1
-
-        for i in range(1, len(words)):
-            if words[i] == words[i - 1]:
-                current_repeat += 1
-                max_repeat = max(max_repeat, current_repeat)
-            else:
-                current_repeat = 1
-
-        repetition_factor = max(0.1, 1.0 - (max_repeat - 1) * 0.3)
-
-        raw_score = (length_score + self.base_score) / 2.0 * repetition_factor
-        return min(10.0, max(1.0, raw_score))

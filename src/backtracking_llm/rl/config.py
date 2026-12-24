@@ -189,6 +189,7 @@ class RLConfig:
             needs.
         env: Environment configuration.
         training: Training configuration.
+        shaping: Weights of the intermediate rewards.
         output_dir: Directory for saving outputs.
         device: Device for the language model ("auto", "cpu", "cuda", etc.).
             With "auto", a GPU is used if there is one. The small policy always

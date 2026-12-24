@@ -3,12 +3,6 @@
 import pytest
 
 from backtracking_llm.rl.config import JudgeConfig
-from backtracking_llm.rl.judges import MockJudge
-
-
-@pytest.fixture
-def mock_judge():
-    return MockJudge(base_score=5.0, repetition_penalty=2.0)
 
 
 @pytest.fixture

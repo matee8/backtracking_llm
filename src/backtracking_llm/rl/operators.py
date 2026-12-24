@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 from typing import List
 
+from gymnasium import spaces
 from stable_baselines3 import PPO
 from torch import Tensor
 
@@ -58,18 +59,10 @@ class RlPolicyOperator:
                 f'shape {self.model.observation_space.shape}, but this version '
                 f'uses ({features.OBSERVATION_SIZE},). Train it again.')
 
-        action_space = self.model.action_space
-        if not hasattr(action_space, 'n'):
-            raise ValueError('Policy action space must be discrete with'
-                             '`n` attribute.')
+        if not isinstance(self.model.action_space, spaces.Discrete):
+            raise ValueError('The action space of the policy must be discrete.')
 
-        action_space_size = getattr(action_space, 'n', None)
-
-        if action_space_size is None:
-            raise ValueError('Policy actions space must be discrete with '
-                             '`n` attribute.')
-
-        self.action_space_size = action_space_size
+        self.action_space_size = int(self.model.action_space.n)
 
         self.max_seq_length = max_seq_length
         self._tokens: List[str] = []
@@ -109,9 +102,7 @@ class RlPolicyOperator:
             history=self._tokens[-5:])
 
         action, _ = self.model.predict(observation, deterministic=True)
-        backtrack_count = int(action)
-
-        return max(0, min(backtrack_count, self.action_space_size - 1))
+        return int(action)
 
     def backtrack(self, n_tokens: int) -> None:
         """Handle backtracking events.

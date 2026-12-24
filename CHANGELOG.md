@@ -68,8 +68,8 @@ wrong answers.
     the probability of the chosen token.
 -   The LLM judge sees the prompt, and uses the retries of the OpenAI client.
 -   A failed generation or tuning trial stops a benchmark instead of counting as
-    a bad score. A wrong operator name or tuning task is reported before the
-    model is loaded.
+    a bad score. Wrong operator names, operator parameters and tuning tasks are
+    reported before the model is loaded.
 -   Benchmark models are loaded directly onto `device`.
 -   Operators are dataclasses.
 

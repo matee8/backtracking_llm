@@ -76,6 +76,7 @@ EXPORTED_TASKS: Dict[str, Dict[str, Any]] = {
         'dataset_path': 'allenai/IFBench_test',
         'test_split': 'train',
         'output_type': 'generate_until',
+        'num_fewshot': 0,
         'doc_to_text': '{{prompt}}',
         'doc_to_target': '',
         'generation_kwargs': {
@@ -90,6 +91,7 @@ EXPORTED_TASKS: Dict[str, Dict[str, Any]] = {
         'custom_dataset': _load_livecodebench,
         'test_split': 'test',
         'output_type': 'generate_until',
+        'num_fewshot': 0,
         'description': 'You are an expert Python programmer. You will be given '
                        'a question (problem specification) and will generate a '
                        'correct Python program that matches the specification '

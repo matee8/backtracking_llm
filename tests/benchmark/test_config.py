@@ -72,6 +72,10 @@ class TestEvaluationConfig:
                                     enable_thinking=enable_thinking,
                                     think_end_token='</think>')
 
+    def test_empty_tasks_raise_error(self):
+        with pytest.raises(ValueError, match='`tasks` must contain'):
+            config.EvaluationConfig(tasks=[])
+
     def test_missing_tasks_raises_error(self):
         with pytest.raises(TypeError, match='tasks'):
             config.EvaluationConfig()

@@ -67,6 +67,48 @@ def test_invalid_settings_raise_before_model_loads(operator, task, message):
     mock_from_pretrained.assert_not_called()
 
 
+@pytest.mark.parametrize('settings, message', [
+    ({
+        'operator_params': {
+            'min_probability': 2.0
+        }
+    }, '`min_probability` must be between'),
+    ({
+        'operator_params': {
+            'probability': 0.1
+        }
+    }, "'probability'"),
+    ({
+        'hpo': HPOConfig(1, {'backtrack_count': [0, 3]})
+    }, '`backtrack_count` must be positive'),
+    ({
+        'hpo': HPOConfig(1, {'min_probability': [0.1, 1.0]})
+    }, '`min_probability` must be between'),
+    ({
+        'hpo': HPOConfig(1, {'probability': [0.1, 0.2]})
+    }, "'probability'"),
+])
+def test_invalid_operator_settings_raise_before_model_loads(settings, message):
+    config = BenchmarkingConfig(model_name_or_path='test',
+                                evaluation=EvaluationConfig(tasks=['task']),
+                                operator_to_tune='ProbabilityThreshold',
+                                **settings)
+
+    with patch('backtracking_llm.benchmark.runner.Generator.from_pretrained'
+              ) as mock_from_pretrained:
+        with pytest.raises(ValueError, match=message):
+            BenchmarkRunner(config)
+
+    mock_from_pretrained.assert_not_called()
+
+
+def test_run_cannot_be_continued_on_another_device(run):
+    run(device='cpu')
+
+    with pytest.raises(ValueError, match='created with other settings'):
+        run(device='cpu:0')
+
+
 def test_fixed_operator_is_compared_with_baseline(run):
     params = {'min_probability': 0.05, 'backtrack_count': 2}
 

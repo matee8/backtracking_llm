@@ -22,6 +22,27 @@ def _save_results_json(data: Dict[str, Any], output_path: Path) -> None:
     logger.info('Results saved to %s', output_path)
 
 
+def _check_operator_settings(config: BenchmarkingConfig) -> None:
+    """Creates the operator with its parameters, or with both ends of the
+    search space, to find invalid ones.
+    """
+    operator_cls = resolution.resolve_operator_class(config.operator_to_tune)
+    candidates = [config.operator_params]
+    if config.hpo:
+        search_space = config.hpo.search_space
+        candidates = [
+            dict(zip(search_space, values))
+            for values in zip(*search_space.values())
+        ]
+
+    for params in candidates:
+        try:
+            operator_cls(**params)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f'{config.operator_to_tune} does not accept '
+                             f'{params}: {e}') from e
+
+
 class BenchmarkRunner:
     """Orchestrates the end-to-end benchmarking process."""
 
@@ -33,11 +54,12 @@ class BenchmarkRunner:
 
         Raises:
             ValueError: If `operator_to_tune` is not a valid decision Operator,
-                or if lm-eval cannot score the first task for tuning.
+                if it rejects its parameters, or if lm-eval cannot score the
+                first task for tuning.
         """
         # Fail before the model is loaded and the baseline has run.
         if config.operator_to_tune:
-            resolution.resolve_operator_class(config.operator_to_tune)
+            _check_operator_settings(config)
             primary_task = str(config.evaluation.tasks[0])
             if config.hpo and primary_task in tasks.EXPORTED_TASKS:
                 raise ValueError(f"Cannot tune on '{primary_task}', because "
@@ -53,6 +75,7 @@ class BenchmarkRunner:
         self._run_settings = {
             'model': config.model_name_or_path,
             'model_kwargs': config.model_kwargs,
+            'device': config.device,
             'batch_size': config.evaluation.batch_size,
             'seed': config.evaluation.seed,
         }

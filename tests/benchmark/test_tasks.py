@@ -50,7 +50,7 @@ def livecodebench_files(monkeypatch, tmp_path):
 def run(mock_generator, tmp_path):
     """Runs a benchmark and returns the output directory."""
 
-    def run_benchmark(task, **config):
+    def run_benchmark(task, num_fewshot=0, **config):
         with patch(
                 'backtracking_llm.benchmark.runner.Generator.from_pretrained',
                 return_value=mock_generator):
@@ -58,6 +58,7 @@ def run(mock_generator, tmp_path):
                 BenchmarkingConfig(model_name_or_path='test',
                                    evaluation=EvaluationConfig(
                                        tasks=[task],
+                                       num_fewshot=num_fewshot,
                                        output_dir=str(tmp_path / 'out')),
                                    **config)).run()
         return tmp_path / 'out'
@@ -76,7 +77,10 @@ def test_ifbench_responses_are_exported(monkeypatch, mock_generator, run):
         }))
     answer_with(mock_generator, ['Hi!\n\nBye.', ''])
 
-    output_dir = run('ifbench', operator_to_tune='ProbabilityThreshold')
+    # The official benchmark has no examples, so the setting has no effect.
+    output_dir = run('ifbench',
+                     num_fewshot=1,
+                     operator_to_tune='ProbabilityThreshold')
 
     assert mock_generator.stream_batch.call_args.args[0] == prompts
     for name in ('baseline', 'ProbabilityThreshold'):
@@ -99,11 +103,13 @@ def test_livecodebench_code_is_exported(mock_generator, run):
         '',
     ])
 
-    output_dir = run('livecodebench_v6')
+    output_dir = run('livecodebench_v6', num_fewshot=1)
 
     newest, with_starter_code, oldest = (
         mock_generator.stream_batch.call_args.args[0])
     assert 'Print 1.' in newest
+    for prompt in (newest, with_starter_code, oldest):
+        assert prompt.count('### Question:') == 1
     assert '```python\nclass Solution:\n    pass\n```' in with_starter_code
     assert 'Add two numbers.' in oldest
     exported = json.loads(

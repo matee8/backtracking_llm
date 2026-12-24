@@ -38,6 +38,7 @@ class EvaluationConfig:
             and `livecodebench_v6` are also supported. Their responses are saved
             in the format of their official scorers.
         num_fewshot: The number of few-shot examples to provide in the prompt.
+            Tasks that define no examples, such as `ifbench`, ignore it.
         limit: The maximum number of samples to evaluate from the dataset. If
             None, the entire dataset is used.
         output_dir: The directory where evaluation results will be saved.
@@ -52,9 +53,9 @@ class EvaluationConfig:
         seed: The seed for choosing tokens and tuning parameters.
 
     Raises:
-        ValueError: If `enable_thinking` is True without `apply_chat_template`
-            or without `think_end_token`, or if `think_end_token` is given
-            without `enable_thinking`.
+        ValueError: If `tasks` is empty, if `enable_thinking` is True without
+            `apply_chat_template` or without `think_end_token`, or if
+            `think_end_token` is given without `enable_thinking`.
     """
     tasks: List[Union[str, Dict, object]]
     num_fewshot: int = 0
@@ -67,7 +68,9 @@ class EvaluationConfig:
     seed: int = 0
 
     def __post_init__(self) -> None:
-        """Checks that thinking can be turned on and left out of scoring."""
+        """Checks the tasks, and that thinking can be left out of scoring."""
+        if not self.tasks:
+            raise ValueError('`tasks` must contain at least one task')
         if self.enable_thinking and not self.apply_chat_template:
             raise ValueError(
                 '`enable_thinking` requires `apply_chat_template` to be True')

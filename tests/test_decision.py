@@ -481,6 +481,18 @@ class TestDunderMethods:
 
         assert hash(op_a) == hash(op_b_equal)
 
+    def test_state_does_not_affect_identity(self, op_class, default_args,
+                                            different_args, base_logits,
+                                            base_probabilities):
+        op = op_class(**default_args)
+        for _ in range(5):
+            op(base_logits, base_probabilities, 0, 'a')
+
+        unused_op = op_class(**default_args)
+        assert op == unused_op
+        assert hash(op) == hash(unused_op)
+        assert repr(op) == repr(unused_op)
+
     def test_set_behavior(self, op_class, default_args, different_args):
         op_a = op_class(**default_args)
         op_b_equal = op_class(**default_args)

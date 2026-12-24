@@ -7,6 +7,7 @@ model's output at a given step and return an integer value.
 
 # pylint: disable=unused-argument
 
+import dataclasses
 import itertools
 import logging
 import math
@@ -87,39 +88,30 @@ class Never:
         pass
 
 
+@dataclasses.dataclass(unsafe_hash=True)
 class ProbabilityThreshold:
     """An operator that backtracks if a token's probability is too low.
 
     Attributes:
         min_probability: The probability threshold below which backtracking is
-            triggered.
-        backtrack_count: The number of tokens to backtrack if the condition
-            is met.
+            triggered. Must be a value strictly between 0.0 and 1.0.
+        backtrack_count: The number of tokens to remove when backtracking. Must
+            be a positive integer.
+
+    Raises:
+        ValueError: If `min_probability` is not between 0.0 and 1.0, or if
+            `backtrack_count` is not positive.
     """
+    min_probability: float = 0.05
+    backtrack_count: int = 1
 
-    def __init__(self,
-                 min_probability: float = 0.05,
-                 backtrack_count: int = 1) -> None:
-        """Initializes the ProbabilityThreshold operator.
-
-        Args:
-            min_probability: The probability threshold. Must be a value
-                strictly between 0.0 and 1.0.
-            backtrack_count: The number of tokens to remove when backtracking.
-                Must be a positive integer.
-
-        Raises:
-            ValueError: If `min_probability` is not between 0.0 and 1.0, or if
-                `backtrack_count` is not positive.
-        """
-        if not 0.0 < min_probability < 1.0:
+    def __post_init__(self) -> None:
+        """Checks the arguments."""
+        if not 0.0 < self.min_probability < 1.0:
             raise ValueError('`min_probability` must be between 0.0 and 1.0')
 
-        if backtrack_count < 1:
+        if self.backtrack_count < 1:
             raise ValueError('`backtrack_count` must be positive')
-
-        self.min_probability = min_probability
-        self.backtrack_count = backtrack_count
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
@@ -144,57 +136,32 @@ class ProbabilityThreshold:
     def reset(self) -> None:
         pass
 
-    def __repr__(self) -> str:
-        """Returns an executable representation of the operator."""
-        return (f'ProbabilityThreshold(min_probability={self.min_probability!r}'
-                f', backtrack_count={self.backtrack_count!r})')
 
-    def __eq__(self, other: object, /) -> bool:
-        """Checks if two ProbabilityThreshold operators are equal."""
-        if not isinstance(other, ProbabilityThreshold):
-            return NotImplemented
-        return ((self.min_probability,
-                 self.backtrack_count) == (other.min_probability,
-                                           other.backtrack_count))
-
-    def __hash__(self) -> int:
-        """Computes a hash based on the operator's configuration."""
-        return hash((self.min_probability, self.backtrack_count))
-
-
+@dataclasses.dataclass(unsafe_hash=True)
 class EntropyThreshold:
     """An operator that backtracks when the entropy of the probabilities is too
     high.
 
     Attributes:
         max_entropy: The entropy threshold above which backtracking is
-            triggered.
-        backtrack_count: The number of tokens to backtrack if the condition
-            is met.
+            triggered. Must be a non-negative number.
+        backtrack_count: The number of tokens to remove when backtracking. Must
+            be a positive integer.
+
+    Raises:
+        ValueError: If `max_entropy` is negative, or if `backtrack_count` is not
+            positive.
     """
+    max_entropy: float = 0.2
+    backtrack_count: int = 2
 
-    def __init__(self,
-                 max_entropy: float = 0.2,
-                 backtrack_count: int = 2) -> None:
-        """Initializes the EntropyThreshold operator.
-
-        Args:
-            max_entropy: The entropy threshold. Must be a non-negative number.
-            backtrack_count: The number of tokens to remove when backtracking.
-                Must be a positive integer.
-
-        Raises:
-            ValueError: If `max_entropy` is negative, or if `backtrack_count` is
-                not positive.
-        """
-        if max_entropy < 0.0:
+    def __post_init__(self) -> None:
+        """Checks the arguments."""
+        if self.max_entropy < 0.0:
             raise ValueError('`max_entropy` must be non-negative')
 
-        if backtrack_count < 1:
+        if self.backtrack_count < 1:
             raise ValueError('`backtrack_count` must be positive')
-
-        self.max_entropy = max_entropy
-        self.backtrack_count = backtrack_count
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
@@ -216,58 +183,32 @@ class EntropyThreshold:
     def reset(self) -> None:
         pass
 
-    def __repr__(self) -> str:
-        """Returns an executable representation of the operator."""
-        return (f'EntropyThreshold(max_entropy={self.max_entropy!r}, '
-                f'backtrack_count={self.backtrack_count!r})')
 
-    def __eq__(self, other: object, /) -> bool:
-        """Checks if two EntropyThreshold operators are equal."""
-        if not isinstance(other, EntropyThreshold):
-            return NotImplemented
-        return ((self.max_entropy,
-                 self.backtrack_count) == (other.max_entropy,
-                                           other.backtrack_count))
-
-    def __hash__(self) -> int:
-        """Computes a hash based on the operator's configuration."""
-        return hash((self.max_entropy, self.backtrack_count))
-
-
+@dataclasses.dataclass(unsafe_hash=True)
 class ProbabilityMargin:
     """An operator that backtracks if the confidence margin is too small.
 
     Attributes:
         min_margin: The minimum required difference between the top two
             probabilities. If the actual difference is smaller, backtracking is
-            triggered.
-        backtrack_count: The number of tokens to backtrack if the condition is
-            met.
+            triggered. Must be a value between 0.0 and 1.0.
+        backtrack_count: The number of tokens to remove when backtracking. Must
+            be a positive integer.
+
+    Raises:
+        ValueError: If `min_margin` is not between 0.0 and 1.0, or if
+            `backtrack_count` is not positive.
     """
+    min_margin: float = 0.05
+    backtrack_count: int = 1
 
-    def __init__(self,
-                 min_margin: float = 0.05,
-                 backtrack_count: int = 1) -> None:
-        """Initializes the ProbabilityMargin operator.
-
-        Args:
-            min_margin: The minimum required difference between the top two
-                probabilities. Must be a value between 0.0 and 1.0.
-            backtrack_count: The number of tokens to remove when backtracking.
-                Must be a positive integer.
-
-        Raises:
-            ValueError: If `min_margin` is not between 0.0 and 1.0, or if
-                `backtrack_count` is not positive.
-        """
-        if not 0.0 <= min_margin <= 1.0:
+    def __post_init__(self) -> None:
+        """Checks the arguments."""
+        if not 0.0 <= self.min_margin <= 1.0:
             raise ValueError('`min_margin` must be between 0.0 and 1.0')
 
-        if backtrack_count < 1:
+        if self.backtrack_count < 1:
             raise ValueError('`backtrack_count` must be positive')
-
-        self.min_margin = min_margin
-        self.backtrack_count = backtrack_count
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
@@ -296,57 +237,35 @@ class ProbabilityMargin:
     def reset(self) -> None:
         pass
 
-    def __repr__(self) -> str:
-        """Returns an executable representation of the operator."""
-        return (f'ProbabilityMargin(min_margin={self.min_margin!r}, '
-                f'backtrack_count={self.backtrack_count!r})')
 
-    def __eq__(self, other: object, /) -> bool:
-        """Checks if two ProbabilityMargin operators are equal."""
-        if not isinstance(other, ProbabilityMargin):
-            return NotImplemented
-        return ((self.min_margin,
-                 self.backtrack_count) == (other.min_margin,
-                                           other.backtrack_count))
-
-    def __hash__(self) -> int:
-        """Computes a hash based on the operator's configuration."""
-        return hash((self.min_margin, self.backtrack_count))
-
-
+@dataclasses.dataclass(unsafe_hash=True)
 class ProbabilityDrop:
     """An operator that backtracks if the token confidence drops too sharply.
 
     Attributes:
-        max_drop: The maximum allowed relative drop in probability.
-        backtrack_count: The number of tokens to backtrack if the condition is
-            met.
+        max_drop: The maximum allowed relative drop in probability. E.g., a
+            value of 0.8 means a backtrack is triggered if the new probability
+            is less than 20% (1.0 - 0.8) of the previous probability. Must be a
+            number between 0.0 and 1.0.
+        backtrack_count: The number of tokens to remove when backtracking. Must
+            be a positive integer.
         _history: Internal state to store the probability of every token.
+
+    Raises:
+        ValueError: If `max_drop` is not between 0.0 and 1.0, or if
+            `backtrack_count` is not positive.
     """
+    max_drop: float = 0.8
+    backtrack_count: int = 1
 
-    def __init__(self, max_drop: float = 0.8, backtrack_count: int = 1) -> None:
-        """Initializes the ProbabilityDrop operator.
-
-        Args:
-            max_drop: The maximum allowed relative drop. E.g., a value of 0.8
-                means a backtrack is triggered if the new probability is less
-                than 20% (1.0 - 0.8) of the previous probability. Must be a
-                number between 0.0 and 1.0
-            backtrack_count: The number of tokens to remove when backtracking.
-                Must be a positive number.
-
-        Raises:
-            ValueError: If `max_drop` is not between 0.0 and 1.0, or if
-                `backtrack_count` is not positive.
-        """
-        if not 0.0 <= max_drop <= 1.0:
+    def __post_init__(self) -> None:
+        """Checks the arguments and creates the internal state."""
+        if not 0.0 <= self.max_drop <= 1.0:
             raise ValueError('`max_drop` must be between 0.0 and 1.0')
 
-        if backtrack_count < 1:
+        if self.backtrack_count < 1:
             raise ValueError('`backtrack_count` must be positive')
 
-        self.max_drop = max_drop
-        self.backtrack_count = backtrack_count
         self._history: List[Optional[float]] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
@@ -383,70 +302,42 @@ class ProbabilityDrop:
         """Forget all probabilities."""
         self._history.clear()
 
-    def __repr__(self) -> str:
-        """Returns an executable representation of the operator."""
-        return (f'ProbabilityDrop(max_drop={self.max_drop!r}, '
-                f'backtrack_count={self.backtrack_count!r})')
 
-    def __eq__(self, other: object, /) -> bool:
-        """Checks if two ProbabilityDrop operators are equal."""
-        if not isinstance(other, ProbabilityDrop):
-            return NotImplemented
-        return ((self.max_drop,
-                 self.backtrack_count) == (other.max_drop,
-                                           other.backtrack_count))
-
-    def __hash__(self) -> int:
-        """Computes a hash based on the operator's configuration."""
-        return hash((self.max_drop, self.backtrack_count))
-
-
+@dataclasses.dataclass(unsafe_hash=True)
 class ProbabilityTrend:
     """An operator that backtracks if the confidence drops below a historical
     average.
 
     Attributes:
-        window_size: The maximum number of recent probabilities to average.
-        drop_threshold: A ratio used to check against the historical mean.
-            A backtrack is triggered if the current probability is less than
-            `mean * relative_drop_threshold`.
-        backtrack_count: The number of tokens to backtrack if the condition is
-            met.
+        window_size: The maximum number of recent probabilities to average. Must
+            be at least 2.
+        drop_threshold: The relative threshold for the drop. E.g., a value of
+            0.5 means backtrack is triggered if the current probability is less
+            than 50% of the historical average. Must be a value between 0.0 and
+            1.0.
+        backtrack_count: The number of tokens to remove when backtracking. Must
+            be a positive integer.
         _history: Internal state to store the probability of every token.
+
+    Raises:
+        ValueError: If `window_size` is less than 2, `drop_threshold` is not
+            between 0.0 and 1.0, or `backtrack_count` is not positive.
     """
+    window_size: int = 10
+    drop_threshold: float = 0.5
+    backtrack_count: int = 1
 
-    def __init__(self,
-                 window_size: int = 10,
-                 drop_threshold: float = 0.5,
-                 backtrack_count: int = 1) -> None:
-        """Initializes the ProbabilityTrend operator.
-
-        Args:
-            window_size: The size of the historical probability window. Must be
-                at least 2.
-            drop_threshold: The relative threshold for the drop. E.g., a value
-                of 0.5 means backtrack is triggered if the current probability
-                is less than 50% of the historical average. Must be a value
-                between 0.0 and 1.0.
-            backtrack_count: The number of tokens to remove when backtracking.
-                Must be a positive integer.
-
-        Raises:
-            ValueError: If `window_size` is less than 2, `drop_threshold` is not
-                between 0.0 and 1.0, or `backtrack_count` is not positive.
-        """
-        if window_size < 2:
+    def __post_init__(self) -> None:
+        """Checks the arguments and creates the internal state."""
+        if self.window_size < 2:
             raise ValueError('`window_size` must be at least 2')
 
-        if not 0.0 < drop_threshold < 1.0:
+        if not 0.0 < self.drop_threshold < 1.0:
             raise ValueError('`drop_threshold` must be between 0.0 and 1.0')
 
-        if backtrack_count < 1:
+        if self.backtrack_count < 1:
             raise ValueError('`backtrack_count` must be positive')
 
-        self.window_size = window_size
-        self.drop_threshold = drop_threshold
-        self.backtrack_count = backtrack_count
         self._history: List[Optional[float]] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
@@ -485,50 +376,26 @@ class ProbabilityTrend:
         """Forget all probabilities."""
         self._history.clear()
 
-    def __repr__(self) -> str:
-        """Returns an executable representation of the operator."""
-        return (f'ProbabilityTrend(window_size={self.window_size!r}, '
-                f'drop_threshold={self.drop_threshold!r}, '
-                f'backtrack_count={self.backtrack_count!r})')
 
-    def __eq__(self, other: object, /) -> bool:
-        """Checks if two ProbabilityTrend operators are equal."""
-        if not isinstance(other, ProbabilityTrend):
-            return NotImplemented
-        return ((self.window_size, self.drop_threshold,
-                 self.backtrack_count) == (other.window_size,
-                                           other.drop_threshold,
-                                           other.backtrack_count))
-
-    def __hash__(self) -> int:
-        """Computes a hash based on the operator's configuration."""
-        return hash(
-            (self.window_size, self.drop_threshold, self.backtrack_count))
-
-
+@dataclasses.dataclass(unsafe_hash=True)
 class Repetition:
     """An operator that backtracks on excessive consecutive token repetitions.
 
     Attributes:
-        max_repetitions: The maximum number of consecutive repetitions allowed.
+        max_repetitions: The maximum number of consecutive repetitions allowed
+            before triggering a backtrack. Must be a positive integer.
         _tokens: Internal state to store every token.
+
+    Raises:
+        ValueError: If `max_repetitions` is not positive.
     """
+    max_repetitions: int = 3
 
-    def __init__(self, max_repetitions: int = 3) -> None:
-        """Initializes the Repetition operator.
-
-        Args:
-            max_repetitions: The maximum number of consecutive repetitions
-                allowed before triggering a backtrack. Must be a positive
-                integer.
-
-        Raises:
-            ValueError: If `max_repetitions` is not positive.
-        """
-        if max_repetitions < 1:
+    def __post_init__(self) -> None:
+        """Checks the arguments and creates the internal state."""
+        if self.max_repetitions < 1:
             raise ValueError('`max_repetitions` must be positive')
 
-        self.max_repetitions = max_repetitions
         self._tokens: List[str] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
@@ -550,53 +417,35 @@ class Repetition:
         """Forget all tokens."""
         self._tokens.clear()
 
-    def __repr__(self) -> str:
-        """Returns an executable representation of the operator."""
-        return (f'Repetition(max_repetitions={self.max_repetitions!r})')
 
-    def __eq__(self, other: object, /) -> bool:
-        """Checks if two Repetition operators are equal."""
-        if not isinstance(other, Repetition):
-            return NotImplemented
-        return (self.max_repetitions) == (other.max_repetitions)
-
-    def __hash__(self) -> int:
-        """Computes a hash based on the operator's configuration."""
-        return hash((self.max_repetitions))
-
-
+@dataclasses.dataclass(unsafe_hash=True)
 class NGramOverlap:
     """An operator that bactracks when a sequence of tokens is repeated.
 
     Attributes:
-        ngram_size: The size of the token sequences to track.
-        backtrack_count: THe number of tokens to remove upon detecting a repeat.
+        ngram_size: The size of the token sequences to track. Must be an integer
+            greater than 1.
+        backtrack_count: The number of tokens to remove when backtracking. Must
+            be a positive integer.
         _tokens: Internal state to store every token.
         _seen_ngrams: A set containing all unique n-grams encountered so far.
         _new_ngrams: The n-gram each token added to `_seen_ngrams`, or None.
+
+    Raises:
+        ValueError: If `ngram_size` is not greater than 1 or if
+            `backtrack_count` is not positive.
     """
+    ngram_size: int = 4
+    backtrack_count: int = 1
 
-    def __init__(self, ngram_size: int = 4, backtrack_count: int = 1) -> None:
-        """Initializes the NGramOverlap operator.
-
-        Args:
-            ngram_size: The size of the n-gram to check for repetitions. Must be
-                an integer greater than 1.
-            backtrack_count: The number of tokens to remove when a repetition is
-                found. Must be a positive integer.
-
-        Raises:
-            ValueError: If `ngram_size` is not greater than 1 or if
-                `backtrack_count` is not positive.
-        """
-        if ngram_size < 2:
+    def __post_init__(self) -> None:
+        """Checks the arguments and creates the internal state."""
+        if self.ngram_size < 2:
             raise ValueError('`ngram_size` must be greater than 1')
 
-        if backtrack_count < 1:
+        if self.backtrack_count < 1:
             raise ValueError('`backtrack_count` must be positive')
 
-        self.ngram_size = ngram_size
-        self.backtrack_count = backtrack_count
         self._tokens: List[str] = []
         self._seen_ngrams: Set[Tuple[str, ...]] = set()
         self._new_ngrams: List[Optional[Tuple[str, ...]]] = []
@@ -634,51 +483,26 @@ class NGramOverlap:
         self._seen_ngrams.clear()
         self._new_ngrams.clear()
 
-    def __repr__(self) -> str:
-        """Returns an executable representation of the operator."""
-        return (f'NGramOverlap(ngram_size={self.ngram_size!r}, '
-                f'backtrack_count={self.backtrack_count!r})')
 
-    def __eq__(self, other: object, /) -> bool:
-        """Checks if two NGramOverlap operators are equal."""
-        if not isinstance(other, NGramOverlap):
-            return NotImplemented
-        return ((self.ngram_size,
-                 self.backtrack_count) == (other.ngram_size,
-                                           other.backtrack_count))
-
-    def __hash__(self) -> int:
-        """Computes a hash based on the operator's configuration."""
-        return hash((self.ngram_size, self.backtrack_count))
-
-
+@dataclasses.dataclass(unsafe_hash=True)
 class LogitThreshold:
     """An operator that backtracks if a token's logit is too low.
 
     Attributes:
         min_logit: The logit threshold below which backtracking is triggered.
-        backtrack_count: The number of tokens to backtrack if the condition
-            is met.
+        backtrack_count: The number of tokens to remove when backtracking. Must
+            be a positive integer.
+
+    Raises:
+        ValueError: If `backtrack_count` is not positive.
     """
+    min_logit: float = -20.0
+    backtrack_count: int = 1
 
-    def __init__(self,
-                 min_logit: float = -20.0,
-                 backtrack_count: int = 1) -> None:
-        """Initializes the LogitThreshold operator.
-
-        Args:
-            min_logit: The logit threshold.
-            backtrack_count: The number of tokens to remove when backtracking.
-                Must be a positive integer.
-
-        Raises:
-            ValueError: If `backtrack_count` is not positive.
-        """
-        if backtrack_count < 1:
+    def __post_init__(self) -> None:
+        """Checks the arguments."""
+        if self.backtrack_count < 1:
             raise ValueError('`backtrack_count` must be positive')
-
-        self.min_logit = min_logit
-        self.backtrack_count = backtrack_count
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
@@ -702,24 +526,8 @@ class LogitThreshold:
     def reset(self) -> None:
         pass
 
-    def __repr__(self) -> str:
-        """Returns an executable representation of the operator."""
-        return (f'LogitThreshold(min_logit={self.min_logit!r}, '
-                f'backtrack_count={self.backtrack_count!r})')
 
-    def __eq__(self, other: object, /) -> bool:
-        """Checks if two LogitThreshold operators are equal."""
-        if not isinstance(other, LogitThreshold):
-            return NotImplemented
-        return ((self.min_logit,
-                 self.backtrack_count) == (other.min_logit,
-                                           other.backtrack_count))
-
-    def __hash__(self) -> int:
-        """Computes a hash based on the operator's configuration."""
-        return hash((self.min_logit, self.backtrack_count))
-
-
+@dataclasses.dataclass(unsafe_hash=True)
 class CycleRepetition:
     """An operator that backtracks when the generation is stuck in a loop.
 
@@ -727,44 +535,34 @@ class CycleRepetition:
     first cycle is kept and everything after it is removed.
 
     Attributes:
-        max_repetitions: The number of times a cycle may be repeated.
-        min_loop_length: The number of tokens from which a loop is long enough
-            to trigger backtracking.
-        max_cycle_length: The length of the longest cycle to look for.
+        max_repetitions: The number of times a cycle may be repeated after it
+            first occurs. Must be a positive integer.
+        min_loop_length: The minimum number of tokens in a loop, including the
+            first cycle. It keeps short repeats that are common in math and
+            code, such as the zeros of a large number. Must be a positive
+            integer.
+        max_cycle_length: The length of the longest cycle to look for. Must be a
+            positive integer.
         _tokens: Internal state to store every token.
+
+    Raises:
+        ValueError: If an argument is not positive.
     """
+    max_repetitions: int = 3
+    min_loop_length: int = 32
+    max_cycle_length: int = 256
 
-    def __init__(self,
-                 max_repetitions: int = 3,
-                 min_loop_length: int = 32,
-                 max_cycle_length: int = 256) -> None:
-        """Initializes the CycleRepetition operator.
-
-        Args:
-            max_repetitions: The number of times a cycle may be repeated after
-                it first occurs. Must be a positive integer.
-            min_loop_length: The minimum number of tokens in a loop, including
-                the first cycle. It keeps short repeats that are common in math
-                and code, such as the zeros of a large number. Must be a
-                positive integer.
-            max_cycle_length: The length of the longest cycle to look for. Must
-                be a positive integer.
-
-        Raises:
-            ValueError: If an argument is not positive.
-        """
-        if max_repetitions < 1:
+    def __post_init__(self) -> None:
+        """Checks the arguments and creates the internal state."""
+        if self.max_repetitions < 1:
             raise ValueError('`max_repetitions` must be positive')
 
-        if min_loop_length < 1:
+        if self.min_loop_length < 1:
             raise ValueError('`min_loop_length` must be positive')
 
-        if max_cycle_length < 1:
+        if self.max_cycle_length < 1:
             raise ValueError('`max_cycle_length` must be positive')
 
-        self.max_repetitions = max_repetitions
-        self.min_loop_length = min_loop_length
-        self.max_cycle_length = max_cycle_length
         self._tokens: List[str] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
@@ -790,26 +588,6 @@ class CycleRepetition:
         """Forget all tokens."""
         self._tokens.clear()
 
-    def __repr__(self) -> str:
-        """Returns an executable representation of the operator."""
-        return (f'CycleRepetition(max_repetitions={self.max_repetitions!r}, '
-                f'min_loop_length={self.min_loop_length!r}, '
-                f'max_cycle_length={self.max_cycle_length!r})')
-
-    def __eq__(self, other: object, /) -> bool:
-        """Checks if two CycleRepetition operators are equal."""
-        if not isinstance(other, CycleRepetition):
-            return NotImplemented
-        return ((self.max_repetitions, self.min_loop_length,
-                 self.max_cycle_length) == (other.max_repetitions,
-                                            other.min_loop_length,
-                                            other.max_cycle_length))
-
-    def __hash__(self) -> int:
-        """Computes a hash based on the operator's configuration."""
-        return hash(
-            (self.max_repetitions, self.min_loop_length, self.max_cycle_length))
-
     def _repeats(self, cycle_length: int, n_tokens: int) -> bool:
         """Checks if each of the last n tokens equals the one a cycle before."""
         tokens = self._tokens
@@ -826,6 +604,7 @@ class CycleRepetition:
             lambda pair: pair[0] == pair[1], pairs))
 
 
+@dataclasses.dataclass(unsafe_hash=True)
 class WindowedSurprisal:
     """An operator that backtracks when a span of tokens is unlikely.
 
@@ -834,34 +613,27 @@ class WindowedSurprisal:
     removed from the first token on that is itself above the limit.
 
     Attributes:
-        max_surprisal: The highest average surprisal that is allowed.
-        window_size: The number of latest tokens to average.
+        max_surprisal: The highest average surprisal that is allowed. E.g., 2.0
+            is the surprisal of a token with a probability of 13.5%. Must be a
+            positive number.
+        window_size: The number of latest tokens to average. Must be a positive
+            integer.
         _history: Internal state to store the surprisal of every token.
+
+    Raises:
+        ValueError: If `max_surprisal` or `window_size` is not positive.
     """
+    max_surprisal: float = 2.0
+    window_size: int = 8
 
-    def __init__(self,
-                 max_surprisal: float = 2.0,
-                 window_size: int = 8) -> None:
-        """Initializes the WindowedSurprisal operator.
-
-        Args:
-            max_surprisal: The highest average surprisal that is allowed. E.g.,
-                2.0 is the surprisal of a token with a probability of 13.5%.
-                Must be a positive number.
-            window_size: The number of latest tokens to average. Must be a
-                positive integer.
-
-        Raises:
-            ValueError: If `max_surprisal` or `window_size` is not positive.
-        """
-        if not 0.0 < max_surprisal < math.inf:
+    def __post_init__(self) -> None:
+        """Checks the arguments and creates the internal state."""
+        if not 0.0 < self.max_surprisal < math.inf:
             raise ValueError('`max_surprisal` must be a positive number')
 
-        if window_size < 1:
+        if self.window_size < 1:
             raise ValueError('`window_size` must be positive')
 
-        self.max_surprisal = max_surprisal
-        self.window_size = window_size
         self._history: List[Optional[float]] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
@@ -898,19 +670,3 @@ class WindowedSurprisal:
     def reset(self) -> None:
         """Forget the surprisal of all tokens."""
         self._history.clear()
-
-    def __repr__(self) -> str:
-        """Returns an executable representation of the operator."""
-        return (f'WindowedSurprisal(max_surprisal={self.max_surprisal!r}, '
-                f'window_size={self.window_size!r})')
-
-    def __eq__(self, other: object, /) -> bool:
-        """Checks if two WindowedSurprisal operators are equal."""
-        if not isinstance(other, WindowedSurprisal):
-            return NotImplemented
-        return ((self.max_surprisal, self.window_size) == (other.max_surprisal,
-                                                           other.window_size))
-
-    def __hash__(self) -> int:
-        """Computes a hash based on the operator's configuration."""
-        return hash((self.max_surprisal, self.window_size))

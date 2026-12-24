@@ -5,35 +5,21 @@ import logging
 from typing import Any, Dict
 from pathlib import Path
 
-from backtracking_llm.benchmark import resolution, tasks
+from backtracking_llm.benchmark import resolution, responses, tasks
 from backtracking_llm.benchmark.config import BenchmarkingConfig
 from backtracking_llm.benchmark.evaluator import Evaluator
 from backtracking_llm.benchmark.hpo import HyperparameterOptimizer
-from backtracking_llm.benchmark.responses import ResponseLog
 from backtracking_llm.decision import Never
 from backtracking_llm.generation import Generator
 
 logger = logging.getLogger(__name__)
 
 
-def _sanitize_for_json(data: Any) -> Any:
-    """Recursively sanitizes a data structure to make it JSON serializable."""
-    if isinstance(data, (int, float, str, bool, type(None))):
-        return data
-    if isinstance(data, dict):
-        return {str(k): _sanitize_for_json(v) for k, v in data.items()}
-    if isinstance(data, (list, tuple)):
-        return [_sanitize_for_json(item) for item in data]
-
-    return str(data)
-
-
 def _save_results_json(data: Dict[str, Any], output_path: Path) -> None:
     """Saves a dictionary to a JSON file, creating parent dirs if needed."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    sanitized_data = _sanitize_for_json(data)
     with open(output_path, 'w', encoding='utf-8') as f:
-        json.dump(sanitized_data, f, indent=4)
+        json.dump(data, f, indent=4, default=str)
     logger.info('Results saved to %s', output_path)
 
 
@@ -94,33 +80,24 @@ class BenchmarkRunner:
         evaluator = Evaluator(self.config.evaluation)
         baseline_operator = Never()
 
-        response_log = ResponseLog(
-            self._output_dir / 'responses' / 'baseline.jsonl',
-            self._run_settings)
+        response_log = responses.open_response_log(self._output_dir, 'baseline',
+                                                   self._run_settings)
         results = evaluator.run(self.generator, self.config.generation,
                                 baseline_operator, response_log)
 
-        if results:
-            _save_results_json(results,
-                               self._output_dir / 'baseline_results.json')
-            tasks.export_responses(results, self._output_dir, 'baseline')
-            try:
-                primary_task = self.config.evaluation.tasks[0]
-                score = Evaluator.extract_primary_score(results,
-                                                        str(primary_task))
-                logger.info("Baseline score for task '%s': %.4f", primary_task,
-                            score)
-            except (KeyError, ValueError, IndexError) as e:
-                logger.warning(
-                    'Could not extract primary score for baseline: %s', e)
-        else:
-            logger.error('Baseline evaluation failed to produce results.')
+        _save_results_json(results, self._output_dir / 'baseline_results.json')
+        tasks.export_responses(results, self._output_dir, 'baseline')
+        try:
+            primary_task = self.config.evaluation.tasks[0]
+            score = Evaluator.extract_primary_score(results, str(primary_task))
+            logger.info("Baseline score for task '%s': %.4f", primary_task,
+                        score)
+        except (KeyError, ValueError, IndexError) as e:
+            logger.warning('Could not extract primary score for baseline: %s',
+                           e)
 
     def _run_hpo(self) -> None:
         """Runs the hyperparameter optimization process."""
-        if not self.config.hpo or not self.config.operator_to_tune:
-            return
-
         logger.info('--- Step: Running HPO for Operator: %s ---',
                     self.config.operator_to_tune)
         optimizer = HyperparameterOptimizer(
@@ -150,20 +127,18 @@ class BenchmarkRunner:
     def _run_single_eval(self) -> None:
         """Runs a single evaluation with a specific operator configuration."""
         op_name = self.config.operator_to_tune
-        if not op_name:
-            return
-
         logger.info('Step: Running Single Evaluation for Operator: %s', op_name)
 
         operator_cls = resolution.resolve_operator_class(op_name)
         operator = operator_cls(**self.config.operator_params)
 
         evaluator = Evaluator(self.config.evaluation)
-        response_log = ResponseLog(
-            self._output_dir / 'responses' / f'{op_name}.jsonl', {
-                **self._run_settings, 'operator': op_name,
-                'operator_params': self.config.operator_params
-            })
+        response_log = responses.open_response_log(
+            self._output_dir,
+            op_name,
+            self._run_settings,
+            operator=op_name,
+            operator_params=self.config.operator_params)
         results = evaluator.run(self.generator, self.config.generation,
                                 operator, response_log)
 

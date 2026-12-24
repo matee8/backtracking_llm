@@ -83,11 +83,6 @@ class Evaluator:
             confirm_run_unsafe_code=True,
             gen_kwargs=gen_kwargs)
 
-        if results is None:
-            logger.warning('lm_eval.simple_evaluate returned None. '
-                           'This indicates a potential critical error.')
-            return {}
-
         logger.info('Evaluation finished.')
         return results
 

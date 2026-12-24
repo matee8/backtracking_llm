@@ -3,10 +3,6 @@
 import json
 
 import pytest
-import torch
-from tokenizers import Tokenizer, decoders, models, pre_tokenizers
-from transformers import (LlamaConfig, LlamaForCausalLM,
-                          PreTrainedTokenizerFast)
 
 from backtracking_llm.benchmark.config import (BenchmarkingConfig,
                                                EvaluationConfig,
@@ -16,33 +12,6 @@ from backtracking_llm.benchmark.responses import ResponseLog
 from backtracking_llm.benchmark.runner import BenchmarkRunner
 
 # pylint: disable=missing-function-docstring
-# pylint: disable=redefined-outer-name
-# pylint: disable=unexpected-keyword-arg
-
-
-@pytest.fixture
-def model_path(tmp_path):
-    characters = sorted(pre_tokenizers.ByteLevel.alphabet())
-    tokenizer = Tokenizer(
-        models.BPE({
-            character: i for i, character in enumerate(characters)
-        }, []))
-    tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
-    tokenizer.decoder = decoders.ByteLevel()
-    path = tmp_path / 'model'
-    PreTrainedTokenizerFast(tokenizer_object=tokenizer,
-                            eos_token='<eos>').save_pretrained(path)
-
-    torch.manual_seed(0)
-    LlamaForCausalLM(
-        LlamaConfig(vocab_size=257,
-                    hidden_size=16,
-                    intermediate_size=32,
-                    num_hidden_layers=1,
-                    num_attention_heads=2,
-                    bos_token_id=None,
-                    eos_token_id=256)).save_pretrained(path)
-    return str(path)
 
 
 def read_responses(output_dir):

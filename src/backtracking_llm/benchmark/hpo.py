@@ -1,18 +1,16 @@
 """Provides a class for running hyperparameter optimization using Optuna."""
 
 import logging
-from pathlib import Path
 from typing import Any, Dict
 
 import optuna
 from optuna.study import Study
 from optuna.trial import Trial
 
-from backtracking_llm.benchmark import resolution
+from backtracking_llm.benchmark import resolution, responses
 from backtracking_llm.benchmark.config import (EvaluationConfig,
                                                GenerationConfig, HPOConfig)
 from backtracking_llm.benchmark.evaluator import Evaluator
-from backtracking_llm.benchmark.responses import ResponseLog
 from backtracking_llm.generation import Generator
 
 logger = logging.getLogger(__name__)
@@ -81,12 +79,12 @@ class HyperparameterOptimizer:
                     self._operator_cls.__name__, params)
 
         operator_name = self._operator_cls.__name__
-        response_log = ResponseLog(
-            Path(self._eval_config.output_dir) / 'responses' /
-            f'{operator_name}_trial_{trial.number}.jsonl', {
-                **self._run_settings, 'operator': operator_name,
-                'operator_params': params
-            })
+        response_log = responses.open_response_log(
+            self._eval_config.output_dir,
+            f'{operator_name}_trial_{trial.number}',
+            self._run_settings,
+            operator=operator_name,
+            operator_params=params)
         results = self._evaluator.run(self._generator, self._gen_config,
                                       operator, response_log)
 

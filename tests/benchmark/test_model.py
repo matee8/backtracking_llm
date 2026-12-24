@@ -123,6 +123,21 @@ class TestBacktrackingLM:
         assert not results
         mock_generator.stream_batch.assert_not_called()
 
+    def test_generate_until_shows_progress(self, mock_generator: MagicMock,
+                                           tmp_path, capsys):
+        requests = [make_request(prompt, {'until': []}) for prompt in 'abc']
+
+        def generate(requests, **kwargs):
+            log = ResponseLog(tmp_path / 'log.jsonl', {})
+            BacktrackingLM(generator=mock_generator,
+                           response_log=log).generate_until(requests, **kwargs)
+            return capsys.readouterr().err
+
+        assert '2/2' in generate(requests[:2])
+        progress = generate(requests)
+        assert '2/3' in progress and '3/3' in progress
+        assert 'Generating' not in generate(requests, disable_tqdm=True)
+
     def test_generate_until_does_not_hide_generation_errors(
             self, mock_generator: MagicMock):
         mock_generator.stream_batch.side_effect = RuntimeError('out of memory')

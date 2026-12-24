@@ -25,6 +25,7 @@ class StepResult:
     Attributes:
         token_id: The generated token ID.
         backtrack_count: Number of tokens to backtrack if requested.
+        probabilities: The probabilities of the top-k tokens, highest first.
     """
     token_id: int
     backtrack_count: int
@@ -566,7 +567,6 @@ class Generator:
 
         return session.get_decoded_text()
 
-    @torch.inference_mode()
     def generate_batch(self,
                        prompts: Sequence[str],
                        batch_size: int,

@@ -1,7 +1,7 @@
 # pylint: disable=missing-module-docstring
 
 import dataclasses
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -9,44 +9,11 @@ from backtracking_llm.benchmark.config import EvaluationConfig, GenerationConfig
 from backtracking_llm.benchmark.evaluator import Evaluator
 from backtracking_llm.decision import Never
 
-# pylint: disable=protected-access
-# pylint: disable=unused-argument
 
+class TestExtractPrimaryScore:
+    """Tests `Evaluator.extract_primary_score`."""
 
-@patch('lm_eval.simple_evaluate')
-class TestEvaluator:
-    """Tests the Evaluator class."""
-
-    def test_initialization(self, mock_simple_evaluate: MagicMock):
-        eval_config = EvaluationConfig(tasks=['task1'])
-        evaluator = Evaluator(eval_config)
-        assert evaluator.config is eval_config
-
-    def test_run_calls_simple_evaluate_correctly(
-            self, mock_simple_evaluate: MagicMock, mock_generator: MagicMock):
-        operator = Never()
-        eval_config = EvaluationConfig(tasks=['gsm8k'], num_fewshot=5, limit=10)
-        gen_config = GenerationConfig(max_new_tokens=50,
-                                      temperature=0.7,
-                                      top_k=40)
-        evaluator = Evaluator(eval_config)
-
-        evaluator.run(mock_generator, gen_config, operator)
-
-        mock_simple_evaluate.assert_called_once()
-        _, call_kwargs = mock_simple_evaluate.call_args
-
-        assert 'model' in call_kwargs
-        model_instance = call_kwargs['model']
-        assert model_instance._generator is mock_generator
-        assert model_instance._operator is operator
-
-        assert call_kwargs['tasks'] == ['gsm8k']
-        assert call_kwargs['num_fewshot'] == 5
-        assert call_kwargs['limit'] == 10
-
-    def test_extract_primary_score_finds_metric(
-            self, mock_simple_evaluate: MagicMock):
+    def test_finds_metric(self):
         results = {
             'results': {
                 'task1': {
@@ -58,8 +25,7 @@ class TestEvaluator:
         score = Evaluator.extract_primary_score(results, 'task1')
         assert score == 0.5
 
-    def test_extract_primary_score_finds_normalized_metric(
-            self, mock_simple_evaluate: MagicMock):
+    def test_finds_normalized_metric(self):
         results = {
             'results': {
                 'task1': {
@@ -71,8 +37,7 @@ class TestEvaluator:
         score = Evaluator.extract_primary_score(results, 'task1')
         assert score == 0.45
 
-    def test_extract_primary_score_finds_mmlu_pro_metric(
-            self, mock_simple_evaluate: MagicMock):
+    def test_finds_mmlu_pro_metric(self):
         results = {
             'results': {
                 'mmlu_pro': {
@@ -83,29 +48,15 @@ class TestEvaluator:
         }
         assert Evaluator.extract_primary_score(results, 'mmlu_pro') == 0.6
 
-    def test_extract_primary_score_raises_error_on_missing_task(
-            self, mock_simple_evaluate: MagicMock):
+    def test_raises_error_on_missing_task(self):
         results = {'results': {'other_task': {}}}
         with pytest.raises(ValueError, match="'task1' not found"):
             Evaluator.extract_primary_score(results, 'task1')
 
-    def test_extract_primary_score_raises_error_on_missing_metric(
-            self, mock_simple_evaluate: MagicMock):
+    def test_raises_error_on_missing_metric(self):
         results = {'results': {'task1': {'non_standard_metric': 0.1}}}
         with pytest.raises(KeyError, match='No standard primary metric'):
             Evaluator.extract_primary_score(results, 'task1')
-
-    def test_run_handles_none_result_from_lm_eval(
-            self, mock_simple_evaluate: MagicMock, mock_generator: MagicMock):
-        mock_simple_evaluate.return_value = None
-
-        eval_config = EvaluationConfig(tasks=['task'])
-        evaluator = Evaluator(eval_config)
-
-        results = evaluator.run(mock_generator, GenerationConfig())
-
-        assert results == {}
-        mock_simple_evaluate.assert_called_once()
 
 
 @pytest.mark.parametrize('gen_config', [
@@ -136,6 +87,21 @@ def test_every_generation_setting_reaches_generator(mock_generator: MagicMock,
     assert settings == dataclasses.asdict(gen_config)
     assert results['config']['batch_size'] == 8
     assert results['config']['torch_seed'] == 3
+
+
+def test_limit_and_few_shot_examples_are_applied(mock_generator: MagicMock,
+                                                 arithmetic_task):
+    eval_config = EvaluationConfig(tasks=[arithmetic_task],
+                                   num_fewshot=1,
+                                   limit=2)
+
+    Evaluator(eval_config).run(mock_generator, GenerationConfig())
+
+    prompts = mock_generator.stream_batch.call_args.args[0]
+    assert len(prompts) == 2
+    for prompt, question in zip(prompts, ('1 + 1 =', '1 + 2 =')):
+        assert prompt.endswith(question)
+        assert prompt.count('=') == 2
 
 
 def test_chat_template_and_thinking_are_applied(mock_generator: MagicMock,

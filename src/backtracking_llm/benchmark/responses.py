@@ -3,7 +3,7 @@
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 logger = logging.getLogger(__name__)
 
@@ -75,3 +75,24 @@ class ResponseLog:
 
     def _key(self, request: Dict[str, Any]) -> str:
         return json.dumps(request, sort_keys=True)
+
+
+def open_response_log(output_dir: Union[str, Path], run_name: str,
+                      run_settings: Dict[str, Any],
+                      **operator_settings) -> ResponseLog:
+    """Opens the file with the responses of one run in `output_dir`.
+
+    Args:
+        output_dir: The directory with all results of the benchmark.
+        run_name: The name of the file, without its extension.
+        run_settings: The settings that all runs of the benchmark share.
+        **operator_settings: The settings that only this run has.
+
+    Raises:
+        ValueError: If the file belongs to a run with other settings.
+    """
+    return ResponseLog(
+        Path(output_dir) / 'responses' / f'{run_name}.jsonl', {
+            **run_settings,
+            **operator_settings
+        })

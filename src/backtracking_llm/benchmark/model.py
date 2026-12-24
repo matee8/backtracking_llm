@@ -10,6 +10,7 @@ from lm_eval.api.instance import Instance
 from lm_eval.api.registry import register_model
 from lm_eval.models import utils
 from lm_eval.models.huggingface import HFLM
+from tqdm import tqdm
 
 from backtracking_llm.benchmark.responses import ResponseLog
 from backtracking_llm.decision import Operator
@@ -68,8 +69,7 @@ class BacktrackingLM(HFLM):
         Args:
             requests: A list of Instance objects, each containing a context
                 string and generation arguments.
-            disable_tqdm: Whether to disable the progress bar (ignored, as
-                generation is not batched in this implementation).
+            disable_tqdm: Whether to hide the progress bar.
 
         Returns:
             A list of generated strings, one for each request.
@@ -91,18 +91,24 @@ class BacktrackingLM(HFLM):
                 settings = json.dumps(record['settings'])
                 unfinished[settings].append(index)
 
-        for settings, indices in unfinished.items():
-            finished = self._generator.stream_batch(
-                [records[i]['prompt'] for i in indices],
-                batch_size=self.batch_size,
-                operator=self._operator,
-                seeds=[self._get_seed(records[i]) for i in indices],
-                **json.loads(settings))
-            for i, response in finished:
-                index = indices[i]
-                responses[index] = response
-                if self._response_log:
-                    self._response_log.add(records[index], response)
+        n_unfinished = sum(len(indices) for indices in unfinished.values())
+        with tqdm(total=len(requests),
+                  initial=len(requests) - n_unfinished,
+                  desc='Generating responses',
+                  disable=disable_tqdm) as progress:
+            for settings, indices in unfinished.items():
+                finished = self._generator.stream_batch(
+                    [records[i]['prompt'] for i in indices],
+                    batch_size=self.batch_size,
+                    operator=self._operator,
+                    seeds=[self._get_seed(records[i]) for i in indices],
+                    **json.loads(settings))
+                for i, response in finished:
+                    index = indices[i]
+                    responses[index] = response
+                    if self._response_log:
+                        self._response_log.add(records[index], response)
+                    progress.update()
 
         return [
             utils.postprocess_generated_text(

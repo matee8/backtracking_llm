@@ -313,7 +313,8 @@ class GenerationSession:
         with torch.inference_mode():
             outputs = self.model(input_ids=self._input_ids[:, cache.length:],
                                  past_key_values=cache,
-                                 use_cache=True)
+                                 use_cache=True,
+                                 logits_to_keep=1)
             next_token_logits = outputs.logits[:, -1, :]
             cache.save(self._input_ids.shape[1])
         self._cache = cache

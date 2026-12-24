@@ -157,6 +157,16 @@ def test_generate_discards_token_on_clipped_backtrack(mock_model,
     assert final_call_args.shape[0] == 1
 
 
+def test_only_computes_logits_of_last_token(tiny_model, mock_tokenizer):
+    n_positions = []
+    tiny_model.lm_head.register_forward_hook(
+        lambda _, __, logits: n_positions.append(logits.shape[1]))
+
+    Generator(tiny_model, mock_tokenizer).generate('test', max_new_tokens=1)
+
+    assert n_positions == [1]
+
+
 def test_generator_repr_with_name_attributes(mock_model, mock_tokenizer):
     mock_model.config._name_or_path = 'test-model'
     mock_tokenizer.name_or_path = 'test-tokenizer'

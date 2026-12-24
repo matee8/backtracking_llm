@@ -76,6 +76,24 @@ class TestEvaluationConfig:
         with pytest.raises(ValueError, match='`tasks` must contain'):
             config.EvaluationConfig(tasks=[])
 
+    def test_samples_with_limit_raise_error(self):
+        with pytest.raises(ValueError, match='`samples` and `limit`'):
+            config.EvaluationConfig(tasks=['task1'],
+                                    samples={'task1': [0]},
+                                    limit=1)
+
+    @pytest.mark.parametrize('samples', [{}, {
+        'task1': []
+    }, {
+        'task1': [0],
+        'task2': []
+    }, {
+        'task1': [-1]
+    }])
+    def test_invalid_samples_raise_error(self, samples):
+        with pytest.raises(ValueError, match='`samples` must contain'):
+            config.EvaluationConfig(tasks=['task1'], samples=samples)
+
     def test_missing_tasks_raises_error(self):
         with pytest.raises(TypeError, match='tasks'):
             config.EvaluationConfig()

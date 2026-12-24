@@ -257,6 +257,17 @@ interrupted, start it again with the same configuration to continue. Delete that
 directory to generate everything again, for example after changing a policy file
 that an operator loads.
 
+`limit` always uses the first questions. To choose them yourself, for example to
+keep tuning and final questions apart, list their numbers for each task instead:
+
+```yaml
+evaluation:
+  tasks: ["mmlu_pro_math", "mmlu_pro_law"]
+  samples:
+    mmlu_pro_math: [0, 5, 10]
+    mmlu_pro_law: [3, 4]
+```
+
 For a model that thinks before it answers, turn thinking on and name the token
 that ends it. Only the text after this token is scored:
 

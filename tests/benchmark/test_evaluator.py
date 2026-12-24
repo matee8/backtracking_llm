@@ -104,6 +104,31 @@ def test_limit_and_few_shot_examples_are_applied(mock_generator: MagicMock,
         assert prompt.count('=') == 2
 
 
+def test_only_selected_questions_are_used(mock_generator: MagicMock,
+                                          arithmetic_task):
+    eval_config = EvaluationConfig(tasks=[arithmetic_task],
+                                   samples={'arithmetic': [3, 1]})
+
+    results = Evaluator(eval_config).run(mock_generator, GenerationConfig())
+
+    prompts = mock_generator.stream_batch.call_args.args[0]
+    assert prompts == ['1 + 2 =', '1 + 4 =']
+    assert [(sample['doc_id'], sample['doc']['question'])
+            for sample in results['samples']['arithmetic']] == [(1, '1 + 2 ='),
+                                                                (3, '1 + 4 =')]
+
+
+def test_task_without_selected_questions_raises(mock_generator: MagicMock,
+                                                arithmetic_task):
+    eval_config = EvaluationConfig(tasks=[arithmetic_task],
+                                   samples={'arithmetics': [1]})
+
+    with pytest.raises(ValueError, match="`samples` .* 'arithmetic'"):
+        Evaluator(eval_config).run(mock_generator, GenerationConfig())
+
+    mock_generator.stream_batch.assert_not_called()
+
+
 def test_chat_template_and_thinking_are_applied(mock_generator: MagicMock,
                                                 arithmetic_task):
 

@@ -41,6 +41,9 @@ class EvaluationConfig:
             Tasks that define no examples, such as `ifbench`, ignore it.
         limit: The maximum number of samples to evaluate from the dataset. If
             None, the entire dataset is used.
+        samples: The numbers of the questions to use from each task, starting
+            at 0. A group such as `mmlu_pro` needs an entry for each of its
+            tasks, such as `mmlu_pro_math`. Not allowed together with `limit`.
         output_dir: The directory where evaluation results will be saved.
         apply_chat_template: Whether to format prompts with the chat template of
             the tokenizer. Instruction-tuned models need it.
@@ -53,8 +56,9 @@ class EvaluationConfig:
         seed: The seed for choosing tokens and tuning parameters.
 
     Raises:
-        ValueError: If `tasks` is empty, if `enable_thinking` is True without
-            `apply_chat_template` or without `think_end_token`, or if
+        ValueError: If `tasks` is empty, if `samples` is given with `limit` or
+            selects no questions for a task, if `enable_thinking` is True
+            without `apply_chat_template` or without `think_end_token`, or if
             `think_end_token` is given without `enable_thinking`.
     """
     tasks: List[Union[str, Dict, object]]
@@ -66,11 +70,22 @@ class EvaluationConfig:
     think_end_token: Optional[str] = None
     batch_size: int = 1
     seed: int = 0
+    samples: Optional[Dict[str, List[int]]] = None
 
     def __post_init__(self) -> None:
-        """Checks the tasks, and that thinking can be left out of scoring."""
+        """Checks the questions, and that thinking can be left out of scoring.
+        """
         if not self.tasks:
             raise ValueError('`tasks` must contain at least one task')
+        if self.samples is not None:
+            if self.limit is not None:
+                raise ValueError('`samples` and `limit` cannot be combined')
+            # lm-eval would use every question instead.
+            if not self.samples or not all(
+                    numbers and min(numbers) >= 0
+                    for numbers in self.samples.values()):
+                raise ValueError('`samples` must contain at least one question '
+                                 'number for each task, starting at 0')
         if self.enable_thinking and not self.apply_chat_template:
             raise ValueError(
                 '`enable_thinking` requires `apply_chat_template` to be True')

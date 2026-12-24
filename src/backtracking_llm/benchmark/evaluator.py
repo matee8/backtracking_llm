@@ -1,7 +1,7 @@
 """Provides a stateless wrapper for runnning lm-eval."""
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import lm_eval
 
@@ -13,6 +13,27 @@ from backtracking_llm.decision import Operator
 from backtracking_llm.generation import Generator
 
 logger = logging.getLogger(__name__)
+
+
+class _SelectedQuestions(Dict[str, List[int]]):
+    """The question numbers of each task.
+
+    lm-eval calls `get` for each task before generation starts, and would use
+    every question of a task that is missing.
+    """
+
+    # lm-eval passes a default.
+    # pylint: disable-next=unused-argument
+    def get(self, key: str, default: Optional[List[int]] = None) -> List[int]:
+        """Returns the question numbers of a task.
+
+        Raises:
+            ValueError: If the task is missing.
+        """
+        if key not in self:
+            raise ValueError(f"`samples` has no question numbers for '{key}', "
+                             f'only for {list(self)}')
+        return self[key]
 
 
 class Evaluator:
@@ -39,8 +60,19 @@ class Evaluator:
 
         Returns:
             A dictionary containing the full evaluation results from lm-eval.
+
+        Raises:
+            ValueError: If `samples` is set but does not contain every task.
         """
         logger.info('Starting evaluation for tasks: %s', self.config.tasks)
+
+        samples = None
+        if self.config.samples is not None:
+            # lm-eval saves wrong question numbers if they are not sorted.
+            samples = _SelectedQuestions({
+                task: sorted(set(numbers))
+                for task, numbers in self.config.samples.items()
+            })
 
         lm = BacktrackingLM(generator=generator,
                             operator=operator,
@@ -74,6 +106,7 @@ class Evaluator:
                 if isinstance(task, str) else task for task in self.config.tasks
             ],
             limit=self.config.limit,
+            samples=samples,
             num_fewshot=self.config.num_fewshot,
             apply_chat_template=self.config.apply_chat_template,
             batch_size=self.config.batch_size,

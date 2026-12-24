@@ -48,7 +48,8 @@ wrong answers.
 -   Generation options `top_p`, `seed`, `think_end_token` and
     `max_backtracks_per_position`, and the CLI option `--top-p`.
 -   Benchmark options `apply_chat_template`, `enable_thinking`,
-    `think_end_token`, `batch_size` and `seed`.
+    `think_end_token`, `batch_size`, `seed` and `samples`, which selects
+    questions by number.
 -   Benchmarks save every finished response, so an interrupted run can continue.
 -   Benchmark tasks `ifbench` and `livecodebench_v6`, which save responses for
     the official scorers.

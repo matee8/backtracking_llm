@@ -95,3 +95,13 @@ def test_reward_shaper_combines_all_reward_components(
     expected_reward = backtrack_penalty + repetition_penalty + confidence_reward
     reward = shaper(action=2, observation=observation)
     assert reward == pytest.approx(expected_reward)
+
+
+@pytest.mark.parametrize('action', [0, np.int64(0), np.int64(2)])
+def test_reward_shaper_returns_python_float(default_config: ShapingConfig,
+                                            action):
+    observation = np.array([0.5, 0.95, 0.5, 0.8, 0.5], dtype=np.float32)
+
+    reward = RewardShaper(default_config)(action, observation)
+
+    assert type(reward) is float  # pylint: disable=unidiomatic-typecheck

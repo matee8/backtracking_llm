@@ -48,4 +48,4 @@ class RewardShaper:
         if top1_prob > self.config.high_confidence_threshold:
             reward += self.config.high_confidence_reward
 
-        return reward
+        return float(reward)

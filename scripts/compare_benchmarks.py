@@ -95,7 +95,8 @@ def read_official_scores(directory: pathlib.Path, file_name: str,
             with open(path, 'r', encoding='utf-8') as f:
                 results = [json.loads(line) for line in f]
             return {
-                result['prompt']: float(result['follow_all_instructions'])
+                result['prompt'].strip():
+                    float(result['follow_all_instructions'])
                 for result in results
             }
     if task == 'livecodebench_v6':
@@ -115,7 +116,8 @@ def get_score(sample: Dict[str, Any],
     if sample['metrics'] != ['bypass']:
         return float(sample[sample['metrics'][0]])
     doc = sample['doc']
-    return official_scores.get(doc.get('question_id', doc.get('prompt')))
+    # Some prompts of the scorer differ in the spaces at the end.
+    return official_scores.get(doc.get('question_id') or doc['prompt'].strip())
 
 
 def compare(run: Run, baseline: Run) -> Optional[Tuple[float, float, float]]:

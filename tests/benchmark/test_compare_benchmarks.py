@@ -83,7 +83,7 @@ def write_official_scores(path, docs, passed):
     if path.name.endswith('ifbench'):
         lines = [
             json.dumps({
-                'prompt': doc['prompt'],
+                'prompt': doc['prompt'].strip(),
                 'follow_all_instructions': passed
             }) for doc in docs
         ]
@@ -150,7 +150,7 @@ def test_models_are_not_mixed(run_benchmark, get_rows, arithmetic_task):
 def test_official_scores_are_read(monkeypatch, run_benchmark, get_rows):
     documents = {
         'ifbench': [{
-            'prompt': 'a'
+            'prompt': 'a '
         }, {
             'prompt': 'b'
         }],

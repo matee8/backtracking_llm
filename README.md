@@ -294,27 +294,31 @@ evaluation:
 
 Only tasks that generate text are supported.
 
-The tasks `ifbench` and `livecodebench_v6` need their official scorers. The
-runner saves the responses in the right format, but no score. Use the scorers
-like this, from a clone of [IFBench](https://github.com/allenai/IFBench) or
-[LiveCodeBench](https://github.com/LiveCodeBench/LiveCodeBench):
+The tasks `ifbench` and `livecodebench_v6` need their official scorers, which
+come from [IFBench](https://github.com/allenai/IFBench) and
+[LiveCodeBench](https://github.com/LiveCodeBench/LiveCodeBench). The runner only
+saves the responses. LiveCodeBench runs the generated code, so score them in a
+container without network access. With Docker, run this from a clone of this
+repository, with `sudo` where your system needs it:
 
 ```bash
-python -m run_eval --input_data=data/IFBench_test.jsonl \
-    --input_response_data=baseline_ifbench.jsonl --output_dir=eval
-python -m lcb_runner.runner.custom_evaluator --release_version release_v6 \
-    --custom_output_file baseline_livecodebench_v6.json
+python scripts/score_benchmarks.py prepare benchmark_results
+docker build --tag scorers scripts/scorers
+docker run --rm --network=none --cap-drop=ALL --pids-limit=512 --memory=8g \
+    --security-opt=no-new-privileges --user="$(id -u):$(id -g)" \
+    --volume="$PWD/scoring:/jobs" scorers
+python scripts/score_benchmarks.py collect benchmark_results
 ```
 
-LiveCodeBench runs the generated code, so use a container or a separate machine.
-Its scorer needs a version of `datasets` below 4. It must load exactly the
-problems that were answered, and only checks their number. For a short test, use
-`limit: 12` and add `--start_date 2025-04-05` to the scorer. The IFBench scorer
-counts prompts without a response as failed.
+`prepare` copies all responses without a score to the directory `scoring`, which
+is the only one that the container can access. It also downloads 4.5 GB of test
+cases for LiveCodeBench. `collect` copies the results next to the responses.
+Delete `scoring` afterwards.
 
-To compare finished runs with the baseline of the same model, put the output
-files of both scorers next to the responses, and run this from a clone of this
-repository:
+The IFBench scorer counts prompts without a response as failed, but the
+comparison below only uses the prompts that were answered.
+
+Then compare the finished runs with the baseline of the same model:
 
 ```bash
 python scripts/compare_benchmarks.py benchmark_results

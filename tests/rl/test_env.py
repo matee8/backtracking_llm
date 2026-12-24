@@ -49,7 +49,7 @@ def mock_session_factory():
         tokenizer.return_value.input_ids = torch.tensor([[1, 2, 3]])
         tokenizer.return_value.to.return_value = tokenizer.return_value
         tokenizer.decode.return_value = 'test'
-        tokenizer.eos_token_id = 49
+        tokenizer.eos_token_id = None
 
         return GenerationSession(model, tokenizer, prompt=prompt)
 

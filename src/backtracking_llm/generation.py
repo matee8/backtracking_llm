@@ -239,20 +239,27 @@ class GenerationSession:
         logger.debug('Backtrack complete. New sequence length: %d',
                      self._input_ids.shape[1])
 
-    def generate_until_cached(self) -> Optional[RollbackCache]:
+    def generate_until_cached(
+            self, cache: Optional[RollbackCache]) -> Optional[RollbackCache]:
         """Generates at least one token and hands over the cache.
 
         Used to move the session into a batch, where `advance` continues it.
+
+        Args:
+            cache: A cache of the first tokens, or None to process all of them.
 
         Returns:
             A cache of every token except the newest, or None if generation is
             done.
         """
+        self._cache = cache
         while not self._done:
             result = self.step()
             if result.backtrack_count > 0:
                 self.backtrack(result.backtrack_count)
-            if self._cache is not None and not self._done:
+            is_complete = (self._cache is not None and
+                           self._cache.length == self._input_ids.shape[1] - 1)
+            if is_complete and not self._done:
                 cache, self._cache = self._cache, None
                 return cache
         return None
@@ -300,13 +307,11 @@ class GenerationSession:
         # A failed model call can leave the cache partly updated, so it is only
         # kept after the call succeeds.
         cache, self._cache = self._cache, None
-        new_input_ids = self._input_ids[:, -1:]
         if cache is None:
             cache = RollbackCache(self.model.config)
-            new_input_ids = self._input_ids
 
         with torch.inference_mode():
-            outputs = self.model(input_ids=new_input_ids,
+            outputs = self.model(input_ids=self._input_ids[:, cache.length:],
                                  past_key_values=cache,
                                  use_cache=True)
             next_token_logits = outputs.logits[:, -1, :]
@@ -631,14 +636,16 @@ class Generator:
 
         waiting = deque(enumerate(zip(prompts, seeds)))
         operators = [copy.deepcopy(operator) for _ in range(batch_size)]
-        restarting: List[Tuple[int, GenerationSession]] = []
+        restarting: List[Tuple[int, GenerationSession,
+                               Optional[RollbackCache]]] = []
         rows: List[Tuple[int, GenerationSession]] = []
-        cache = BatchCache()
+        cache = BatchCache(self.model.config,
+                           keep_snapshots=operator is not None)
 
         while True:
             while restarting or (waiting and len(rows) < batch_size):
                 if restarting:
-                    index, session = restarting.pop()
+                    index, session, row_cache = restarting.pop()
                 else:
                     index, (prompt, seed) = waiting.popleft()
                     session = GenerationSession(self.model,
@@ -647,7 +654,8 @@ class Generator:
                                                 operator=operators.pop(),
                                                 seed=seed,
                                                 **generation_kwargs)
-                row_cache = session.generate_until_cached()
+                    row_cache = None
+                row_cache = session.generate_until_cached(row_cache)
                 if row_cache is None:
                     operators.append(session.operator)
                     yield index, session.get_decoded_text()
@@ -667,7 +675,7 @@ class Generator:
                     operators.append(session.operator)
                     yield index, session.get_decoded_text()
                 elif n_removed and not cache.rollback(i, n_removed):
-                    restarting.append((index, session))
+                    restarting.append((index, session, cache.copy_row(i)))
                 else:
                     kept.append(i)
 

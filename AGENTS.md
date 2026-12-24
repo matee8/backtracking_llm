@@ -78,7 +78,9 @@ use Ruff or mypy; do not add them.
 ## Things that are easy to break
 
 - **Cache length:** between steps, the cache holds every token except the
-  newest. A cache of `None` means the whole text is processed again.
+  newest. After a backtrack in a recurrent model it can hold fewer, and the next
+  step processes the rest. A row must catch up before it joins a batch. A cache
+  of `None` means the whole text is processed again.
 - **Correctness check:** output after a backtrack must match the same model run
   without a cache. Test cache changes on every layer type in
   `tests/test_cache.py`.

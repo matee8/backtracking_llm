@@ -1,22 +1,26 @@
 """Provides model caches that can remove the most recent tokens."""
 
+import copy
 import dataclasses
-from collections import deque
-from typing import Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import torch
 from torch import Tensor
 from torch.nn import functional as F
 from transformers import DynamicCache, PretrainedConfig
-from transformers.cache_utils import (DummyLayer, DynamicLayer,
+from transformers.cache_utils import (CacheLayerMixin, DummyLayer, DynamicLayer,
                                       DynamicSlidingWindowLayer,
                                       LinearAttentionLayer)
 
-MAX_SNAPSHOTS = 16
+# Snapshots are large, so only a few are kept: the one of the prompt, the newest
+# ones, and a few at multiples of `SNAPSHOT_SPACING` tokens.
+N_RECENT_SNAPSHOTS = 4
+N_SPACED_SNAPSHOTS = 4
+SNAPSHOT_SPACING = 64
 
 _States = Dict[int, Optional[Tensor]]
-_LayerSnapshot = Tuple[_States, _States, Tensor]
-_Snapshots = Deque[Tuple[int, List[_LayerSnapshot]]]
+_LayerSnapshot = Tuple[_States, _States]
+_Snapshot = Tuple[int, List[_LayerSnapshot]]
 
 
 def _clone_states(states: _States) -> _States:
@@ -27,21 +31,40 @@ def _clone_states(states: _States) -> _States:
     }
 
 
-def _clone_snapshot(snapshot: _LayerSnapshot) -> _LayerSnapshot:
-    """Copies a snapshot, because models update layer states in place."""
-    conv_states, recurrent_states, length = snapshot
-    return (_clone_states(conv_states), _clone_states(recurrent_states),
-            length.clone())
+def _restore_layer(layer: LinearAttentionLayer, snapshot: _LayerSnapshot,
+                   length: int) -> None:
+    """Returns a recurrent layer to the state after `length` tokens."""
+    conv_states, recurrent_states = snapshot
+    # Models update layer states in place, so the snapshot must be copied.
+    layer.conv_states = _clone_states(conv_states)
+    layer.recurrent_states = _clone_states(recurrent_states)
+    layer.cumulative_length_linear = torch.full_like(
+        layer.cumulative_length_linear, length)
 
 
-def _find_snapshot(snapshots: _Snapshots,
-                   length: int) -> Optional[List[_LayerSnapshot]]:
-    """Drops snapshots of more than `length` tokens, returns the one of it."""
+def _recurrent(layers: Sequence[CacheLayerMixin]) -> List[LinearAttentionLayer]:
+    """Selects the layers whose state must be restored from snapshots."""
+    return [
+        layer for layer in layers if isinstance(layer, LinearAttentionLayer)
+    ]
+
+
+def _add_snapshot(snapshots: List[_Snapshot], length: int,
+                  layers: List[_LayerSnapshot]) -> None:
+    """Adds a snapshot and drops the ones that are no longer kept."""
+    snapshots.append((length, layers))
+    older = snapshots[:-N_RECENT_SNAPSHOTS]
+    spaced = [s for s in older[1:] if s[0] % SNAPSHOT_SPACING == 0]
+    snapshots[:] = (older[:1] + spaced[-N_SPACED_SNAPSHOTS:] +
+                    snapshots[-N_RECENT_SNAPSHOTS:])
+
+
+def _find_snapshot(snapshots: List[_Snapshot],
+                   length: int) -> Optional[_Snapshot]:
+    """Drops snapshots of more than `length` tokens, returns the newest."""
     while snapshots and snapshots[-1][0] > length:
         snapshots.pop()
-    if not snapshots or snapshots[-1][0] != length:
-        return None
-    return snapshots[-1][1]
+    return snapshots[-1] if snapshots else None
 
 
 class RollbackCache(DynamicCache):
@@ -50,7 +73,10 @@ class RollbackCache(DynamicCache):
     Attention layers keep every token, so they can always be cropped. This
     includes sliding window layers, where the attention mask of the model still
     applies the window. Recurrent and convolutional layers overwrite their
-    state, so the cache keeps snapshots of their most recent states.
+    state, so the cache keeps snapshots of some earlier states.
+
+    Attributes:
+        length: The number of tokens in the cache.
     """
 
     def __init__(self, config: PretrainedConfig) -> None:
@@ -66,8 +92,8 @@ class RollbackCache(DynamicCache):
             if layer.__class__ is DynamicSlidingWindowLayer else layer
             for layer in self.layers
         ]
-        self._length = 0
-        self._snapshots: _Snapshots = deque(maxlen=MAX_SNAPSHOTS)
+        self.length = 0
+        self._snapshots: List[_Snapshot] = []
 
     def save(self, length: int) -> None:
         """Records the current state, so that `rollback` can return to it.
@@ -75,44 +101,59 @@ class RollbackCache(DynamicCache):
         Args:
             length: The number of tokens the model has processed.
         """
-        self._length = length
-        recurrent_layers = self._recurrent_layers()
+        self.length = length
+        recurrent_layers = _recurrent(self.layers)
         if recurrent_layers:
-            self._snapshots.append((length, [
-                _clone_snapshot((layer.conv_states, layer.recurrent_states,
-                                 layer.cumulative_length_linear))
-                for layer in recurrent_layers
-            ]))
+            _add_snapshot(self._snapshots, length,
+                          [(_clone_states(layer.conv_states),
+                            _clone_states(layer.recurrent_states))
+                           for layer in recurrent_layers])
 
     def rollback(self, n_tokens: int) -> bool:
         """Removes the last tokens.
+
+        Without a snapshot of the exact length, more tokens are removed. The
+        model must process everything after `length` again.
 
         Args:
             n_tokens: The number of tokens to remove.
 
         Returns:
             Whether the tokens were removed. If not, the cache is no longer
-            usable and the remaining tokens must be processed again.
+            usable and all remaining tokens must be processed again.
         """
-        length = self._length - n_tokens
+        length = self.length - n_tokens
         if length <= 0 or not self._can_restore_layers():
             return False
 
-        recurrent_layers = self._recurrent_layers()
+        recurrent_layers = _recurrent(self.layers)
         if recurrent_layers:
-            snapshots = _find_snapshot(self._snapshots, length)
-            if snapshots is None:
+            snapshot = _find_snapshot(self._snapshots, length)
+            if snapshot is None:
                 return False
-            for layer, snapshot in zip(recurrent_layers, snapshots):
-                (layer.conv_states, layer.recurrent_states,
-                 layer.cumulative_length_linear) = _clone_snapshot(snapshot)
+            length, states = snapshot
+            for layer, layer_states in zip(recurrent_layers, states):
+                _restore_layer(layer, layer_states, length)
 
         for layer in self.layers:
             if isinstance(layer, DynamicLayer):
-                layer.crop(-n_tokens)
+                layer.crop(length - self.length)
 
-        self._length = length
+        self.length = length
         return True
+
+    def load(self, length: int, layers: List[CacheLayerMixin],
+             snapshots: List[_Snapshot]) -> None:
+        """Replaces the content of the cache.
+
+        Args:
+            length: The number of tokens in the layers.
+            layers: The layers, which must not be used elsewhere.
+            snapshots: Earlier states of the recurrent layers.
+        """
+        self.length = length
+        self.layers = layers
+        self._snapshots = snapshots
 
     def to_row(self) -> '_Row':
         """Returns what a batch must know about this cache besides its layers.
@@ -124,14 +165,7 @@ class RollbackCache(DynamicCache):
             raise ValueError(
                 'The cache of this model does not support batches. '
                 'Use `Generator.generate` instead.')
-        return _Row(self._length, self._snapshots)
-
-    def _recurrent_layers(self) -> List[LinearAttentionLayer]:
-        """Returns the layers whose state must be restored from snapshots."""
-        return [
-            layer for layer in self.layers
-            if isinstance(layer, LinearAttentionLayer)
-        ]
+        return _Row(self.length, self._snapshots)
 
     def _can_restore_layers(self) -> bool:
         """Checks that no layer has a type with unknown rollback behavior."""
@@ -146,10 +180,10 @@ class _Row:
 
     Attributes:
         length: The number of tokens in the cache.
-        snapshots: The recent states of the recurrent layers.
+        snapshots: Earlier states of the recurrent layers.
     """
     length: int
-    snapshots: _Snapshots
+    snapshots: List[_Snapshot]
 
 
 class BatchCache(DynamicCache):
@@ -159,9 +193,17 @@ class BatchCache(DynamicCache):
     with unused columns, which `attention_mask` hides.
     """
 
-    def __init__(self) -> None:
-        """Initializes a cache without rows."""
+    def __init__(self, config: PretrainedConfig, keep_snapshots: bool) -> None:
+        """Initializes a cache without rows.
+
+        Args:
+            config: The configuration of the model that will use the cache.
+            keep_snapshots: Whether to save the states that `rollback` needs for
+                recurrent layers.
+        """
         super().__init__()
+        self._config = config
+        self._keep_snapshots = keep_snapshots
         self._rows: List[_Row] = []
 
     @property
@@ -226,17 +268,15 @@ class BatchCache(DynamicCache):
 
     def save(self) -> None:
         """Records that the model processed one more token in every row."""
-        recurrent_layers = self._recurrent_layers()
+        recurrent_layers = _recurrent(self.layers)
         for i, row in enumerate(self._rows):
             row.length += 1
-            if recurrent_layers:
-                row.snapshots.append((row.length, [
-                    _clone_snapshot(
-                        (_select_row(layer.conv_states, i),
-                         _select_row(layer.recurrent_states,
-                                     i), layer.cumulative_length_linear))
-                    for layer in recurrent_layers
-                ]))
+            if recurrent_layers and self._keep_snapshots:
+                _add_snapshot(
+                    row.snapshots, row.length,
+                    [(_clone_states(_select_row(layer.conv_states, i)),
+                      _clone_states(_select_row(layer.recurrent_states, i)))
+                     for layer in recurrent_layers])
 
     def rollback(self, index: int, n_tokens: int) -> bool:
         """Removes the last tokens of a row.
@@ -246,22 +286,22 @@ class BatchCache(DynamicCache):
             n_tokens: The number of tokens to remove.
 
         Returns:
-            Whether the tokens were removed. If not, the row is no longer usable
-            and its remaining tokens must be processed again.
+            Whether the tokens were removed. If not, the row must leave the
+            batch, and `copy_row` returns what can still be used of it.
         """
         row = self._rows[index]
         length = row.length - n_tokens
+        snapshot = _find_snapshot(row.snapshots, length)
         if length <= 0:
             return False
 
-        recurrent_layers = self._recurrent_layers()
+        recurrent_layers = _recurrent(self.layers)
         if recurrent_layers:
-            snapshots = _find_snapshot(row.snapshots, length)
-            if snapshots is None:
+            if snapshot is None or snapshot[0] != length:
                 return False
-            for layer, snapshot in zip(recurrent_layers, snapshots):
-                _write_row(layer.conv_states, index, snapshot[0])
-                _write_row(layer.recurrent_states, index, snapshot[1])
+            for layer, states in zip(recurrent_layers, snapshot[1]):
+                _write_row(layer.conv_states, index, states[0])
+                _write_row(layer.recurrent_states, index, states[1])
 
         width = max(self.lengths)
         first = width - row.length
@@ -275,6 +315,30 @@ class BatchCache(DynamicCache):
         self._drop_unused_columns(width)
         return True
 
+    def copy_row(self, index: int) -> Optional[RollbackCache]:
+        """Copies a row as it was at its newest snapshot.
+
+        Returns:
+            A cache of the row, or None if it has no snapshot.
+        """
+        row = self._rows[index]
+        if not row.snapshots:
+            return None
+
+        length, states = row.snapshots[-1]
+        first = max(self.lengths) - row.length
+        cache = RollbackCache(self._config)
+        cache.load(length, [copy.copy(layer) for layer in self.layers],
+                   row.snapshots)
+        for layer in cache.layers:
+            if isinstance(layer, DynamicLayer):
+                columns = slice(first, first + length)
+                layer.keys = layer.keys[index:index + 1, :, columns].clone()
+                layer.values = layer.values[index:index + 1, :, columns].clone()
+        for layer, layer_states in zip(_recurrent(cache.layers), states):
+            _restore_layer(layer, layer_states, length)
+        return cache
+
     def _drop_unused_columns(self, width: int) -> None:
         """Removes the leading columns that no row uses."""
         n_unused = width - max(self.lengths)
@@ -284,13 +348,6 @@ class BatchCache(DynamicCache):
             if isinstance(layer, DynamicLayer):
                 layer.keys = layer.keys[:, :, n_unused:]
                 layer.values = layer.values[:, :, n_unused:]
-
-    def _recurrent_layers(self) -> List[LinearAttentionLayer]:
-        """Returns the layers whose state must be restored from snapshots."""
-        return [
-            layer for layer in self.layers
-            if isinstance(layer, LinearAttentionLayer)
-        ]
 
 
 def _concatenate(rows: Tensor, new_row: Tensor, width: int) -> Tensor:

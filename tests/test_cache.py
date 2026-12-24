@@ -4,6 +4,7 @@
 # pylint: disable=protected-access
 # pylint: disable=unexpected-keyword-arg
 
+import random
 from unittest.mock import MagicMock
 
 import pytest
@@ -105,7 +106,15 @@ def assert_next_step_matches_uncached_model(session):
                                atol=1e-4)
 
 
-@pytest.mark.parametrize('max_snapshots', [2, 16])
+@pytest.fixture(params=[(1, 3), (4, 64)], ids=str)
+def snapshot_limits(monkeypatch, request):
+    """Also keeps so few snapshots that most backtracks need an older one."""
+    n_recent, spacing = request.param
+    monkeypatch.setattr(cache_lib, 'N_RECENT_SNAPSHOTS', n_recent)
+    monkeypatch.setattr(cache_lib, 'SNAPSHOT_SPACING', spacing)
+
+
+@pytest.mark.usefixtures('snapshot_limits')
 @pytest.mark.parametrize('rounds', [
     [(1, 1)],
     [(8, 1)],
@@ -115,8 +124,7 @@ def assert_next_step_matches_uncached_model(session):
     [(8, 3), (1, 1), (2, 2)],
 ])
 def test_generation_after_backtrack_matches_uncached_model(
-        monkeypatch, model, make_session, rounds, max_snapshots):
-    monkeypatch.setattr(cache_lib, 'MAX_SNAPSHOTS', max_snapshots)
+        model, make_session, rounds):
     session = make_session(model)
 
     play(session, rounds)
@@ -148,6 +156,38 @@ def test_backtrack_does_not_process_kept_tokens_again(model, make_session):
     hook.remove()
 
     assert lengths == [1, 1]
+
+
+def test_long_backtrack_only_processes_tokens_after_snapshot(
+        monkeypatch, model, make_session):
+    monkeypatch.setattr(cache_lib, 'SNAPSHOT_SPACING', 8)
+    session = make_session(model)
+    play(session, [(40, 20)])
+    lengths = []
+    hook = model.register_forward_pre_hook(
+        lambda _, args, kwargs: lengths.append(kwargs['input_ids'].shape[1]),
+        with_kwargs=True)
+
+    session.step()
+    session.step()
+    hook.remove()
+
+    # 26 tokens are left, and the newest snapshot has 24 of them.
+    is_recurrent = bool(cache_lib._recurrent(session._cache.layers))
+    assert lengths == [2 if is_recurrent else 1, 1]
+
+
+def test_number_of_snapshots_is_limited(monkeypatch, model, make_session):
+    monkeypatch.setattr(cache_lib, 'SNAPSHOT_SPACING', 4)
+    session = make_session(model)
+
+    play(session, [(60, 0)])
+
+    lengths = [length for length, _ in session._cache._snapshots]
+    if cache_lib._recurrent(session._cache.layers):
+        assert lengths == [6, 48, 52, 56, 60, 62, 63, 64, 65]
+    else:
+        assert not lengths
 
 
 @pytest.mark.parametrize('n_steps', [0, 3])
@@ -197,17 +237,15 @@ def generator(model):
     return Generator(model, tokenizer)
 
 
-@pytest.mark.parametrize('batch_size, max_snapshots', [(3, 16), (3, 2),
-                                                       (10, 16)])
+@pytest.mark.usefixtures('snapshot_limits')
+@pytest.mark.parametrize('batch_size', [3, 10])
 @pytest.mark.parametrize('operator', [
     ProbabilityThreshold(0.3, backtrack_count=1),
     ProbabilityThreshold(0.2, backtrack_count=4),
     NGramOverlap(2, backtrack_count=3),
 ],
                          ids=str)
-def test_batch_matches_single_generation(monkeypatch, generator, operator,
-                                         batch_size, max_snapshots):
-    monkeypatch.setattr(cache_lib, 'MAX_SNAPSHOTS', max_snapshots)
+def test_batch_matches_single_generation(generator, operator, batch_size):
     settings = {
         'operator': operator,
         'temperature': 0.0,
@@ -219,6 +257,33 @@ def test_batch_matches_single_generation(monkeypatch, generator, operator,
     outputs = generator.generate_batch(PROMPTS, batch_size, **settings)
 
     assert outputs == expected
+
+
+@pytest.mark.parametrize('backtrack_count', [3, 9])
+def test_random_batch_matches_generation_without_rollback(
+        monkeypatch, generator, backtrack_count):
+    monkeypatch.setattr(cache_lib, 'N_RECENT_SNAPSHOTS', 1)
+    monkeypatch.setattr(cache_lib, 'SNAPSHOT_SPACING', 3)
+    choices = random.Random(backtrack_count)
+    prompts = [
+        ' '.join(
+            str(choices.randrange(32))
+            for _ in range(choices.randint(1, 14)))
+        for _ in range(8)
+    ]
+    settings = {
+        'operator': ProbabilityThreshold(0.05, backtrack_count),
+        'temperature': 0.7,
+        'max_new_tokens': 20,
+    }
+
+    outputs = generator.generate_batch(prompts, 3, seeds=range(8), **settings)
+
+    monkeypatch.setattr(cache_lib.RollbackCache, 'rollback', lambda *_: False)
+    assert outputs == [
+        generator.generate(prompt, seed=seed, **settings)
+        for seed, prompt in enumerate(prompts)
+    ]
 
 
 def test_batch_processes_prompts_together(generator):
@@ -249,6 +314,16 @@ def test_batch_does_not_process_kept_tokens_again(generator):
     assert lengths == [(1, 6), (1, 1)] + [(2, 1)] * 10
 
 
+def test_batch_saves_no_snapshots_without_operator(monkeypatch, generator):
+    save_snapshot = MagicMock()
+    monkeypatch.setattr(cache_lib, '_add_snapshot', save_snapshot)
+
+    generator.generate_batch(PROMPTS[:2], batch_size=2, max_new_tokens=8)
+
+    # Each prompt is processed alone before it joins the batch.
+    assert save_snapshot.call_count <= 2
+
+
 class BacktrackOnce:
     """Requests one backtrack after a number of tokens."""
 
@@ -266,6 +341,17 @@ class BacktrackOnce:
 
     def reset(self):
         self.n_calls = 0
+
+
+def test_batch_can_remove_everything_after_one_token_prompt(generator):
+    settings = {
+        'operator': BacktrackOnce(at_token=3, n_tokens=3),
+        'temperature': 0.0,
+        'max_new_tokens': 8,
+    }
+    expected = [generator.generate(prompt, **settings) for prompt in ('7', '8')]
+
+    assert generator.generate_batch(['7', '8'], 2, **settings) == expected
 
 
 def test_batch_without_prompts_returns_nothing(generator):

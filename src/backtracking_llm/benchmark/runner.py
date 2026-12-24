@@ -9,7 +9,6 @@ from backtracking_llm.benchmark import resolution, responses, tasks
 from backtracking_llm.benchmark.config import BenchmarkingConfig
 from backtracking_llm.benchmark.evaluator import Evaluator
 from backtracking_llm.benchmark.hpo import HyperparameterOptimizer
-from backtracking_llm.decision import Never
 from backtracking_llm.generation import Generator
 
 logger = logging.getLogger(__name__)
@@ -78,12 +77,12 @@ class BenchmarkRunner:
         """Runs the baseline evaluation without any backtracking."""
         logger.info('--- Step: Running Baseline Evaluation ---')
         evaluator = Evaluator(self.config.evaluation)
-        baseline_operator = Never()
 
         response_log = responses.open_response_log(self._output_dir, 'baseline',
                                                    self._run_settings)
-        results = evaluator.run(self.generator, self.config.generation,
-                                baseline_operator, response_log)
+        results = evaluator.run(self.generator,
+                                self.config.generation,
+                                response_log=response_log)
 
         _save_results_json(results, self._output_dir / 'baseline_results.json')
         tasks.export_responses(results, self._output_dir, 'baseline')

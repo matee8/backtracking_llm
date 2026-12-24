@@ -299,6 +299,17 @@ problems that were answered, and only checks their number. For a short test, use
 `limit: 12` and add `--start_date 2025-04-05` to the scorer. The IFBench scorer
 counts prompts without a response as failed.
 
+To compare finished runs with the baseline of the same model, put the output
+files of both scorers next to the responses, and run this from a clone of this
+repository:
+
+```bash
+python scripts/compare_benchmarks.py benchmark_results
+```
+
+It prints the difference for each operator with a 95% interval. An interval that
+contains 0 means that the difference can be due to chance.
+
 To load a model in 4 bits, add:
 
 ```yaml

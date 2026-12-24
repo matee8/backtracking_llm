@@ -1,0 +1,186 @@
+"""Compares runs that the benchmark runner saved."""
+
+import importlib.util
+import json
+import pathlib
+from unittest.mock import patch
+
+import datasets
+import pytest
+
+from backtracking_llm.benchmark import tasks
+from backtracking_llm.benchmark.config import (BenchmarkingConfig,
+                                               EvaluationConfig)
+from backtracking_llm.benchmark.runner import BenchmarkRunner
+
+# pylint: disable=missing-function-docstring
+# pylint: disable=redefined-outer-name
+
+SCRIPT = (pathlib.Path(__file__).parents[2] / 'scripts' /
+          'compare_benchmarks.py')
+
+
+@pytest.fixture(scope='module')
+def script():
+    spec = importlib.util.spec_from_file_location('compare_benchmarks', SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def run_benchmark(mock_generator, tmp_path):
+    """Saves a baseline and an operator run with the given answers."""
+
+    def run(task, baseline_answers, operator_answers, seed=0, model='model'):
+        mock_generator.stream_batch.side_effect = (
+            lambda prompts, operator, **_: enumerate(
+                operator_answers if operator else baseline_answers))
+        output_dir = tmp_path / 'results' / model / str(seed)
+        with patch(
+                'backtracking_llm.benchmark.runner.Generator.from_pretrained',
+                return_value=mock_generator):
+            BenchmarkRunner(
+                BenchmarkingConfig(model_name_or_path=model,
+                                   operator_to_tune='ProbabilityThreshold',
+                                   operator_params={'min_probability': 0.1},
+                                   evaluation=EvaluationConfig(
+                                       tasks=[task],
+                                       seed=seed,
+                                       output_dir=str(output_dir)))).run()
+        return output_dir
+
+    return run
+
+
+@pytest.fixture
+def get_rows(script, monkeypatch, capsys, tmp_path):
+    """Runs the script and returns the cells of each table row."""
+
+    def run_script():
+        monkeypatch.setattr('sys.argv', ['script', str(tmp_path / 'results')])
+        capsys.readouterr()
+        script.main()
+        lines = capsys.readouterr().out.splitlines()
+        return [[cell.strip()
+                 for cell in line.split('|')[1:-1]]
+                for line in lines
+                if line.startswith('|') and not line.startswith(('| Benchmark',
+                                                                 '|---'))]
+
+    return run_script
+
+
+def make_run(script, scores, seeds=(0,)):
+    return script.Run({
+        ('task', number, seed): score for number, score in enumerate(scores)
+        for seed in seeds
+    })
+
+
+def write_official_scores(path, docs, passed):
+    """Writes the files of the IFBench or LiveCodeBench scorer."""
+    if path.name.endswith('ifbench'):
+        lines = [
+            json.dumps({
+                'prompt': doc['prompt'],
+                'follow_all_instructions': passed
+            }) for doc in docs
+        ]
+        path.with_name(f'{path.name}-eval_results_loose.jsonl').write_text(
+            '\n'.join(lines), encoding='utf-8')
+        return
+    results = [{
+        'question_id': doc['question_id'],
+        'graded_list': [passed]
+    } for doc in docs]
+    start = f'{path.name}_codegeneration_output_eval'
+    path.with_name(f'{start}_all.json').write_text(json.dumps(results),
+                                                   encoding='utf-8')
+    # The scorer also writes this file, which is not a run.
+    path.with_name(f'{start}.json').write_text('[]', encoding='utf-8')
+
+
+@pytest.mark.parametrize('seeds', [(0,), (0, 1)])
+def test_interval_matches_calculated_values(script, seeds):
+    # 100 of 1,000 questions improve and 50 get worse. The standard error is
+    # sqrt(0.15 - 0.05**2) / sqrt(1000) = 0.0121. Repeating every answer with a
+    # second seed adds no information, so the interval must not shrink.
+    baseline = make_run(script, [0] * 100 + [1] * 50 + [1] * 850, seeds)
+    run = make_run(script, [1] * 100 + [0] * 50 + [1] * 850, seeds)
+
+    mean, low, high = script.compare(run, baseline)
+
+    assert mean == pytest.approx(0.05)
+    assert low == pytest.approx(0.05 - 1.96 * 0.0121, abs=0.002)
+    assert high == pytest.approx(0.05 + 1.96 * 0.0121, abs=0.002)
+
+
+def test_only_shared_questions_are_compared(script):
+    baseline = make_run(script, [1, 0])
+    run = make_run(script, [1, 0, 1, 1])
+
+    assert script.compare(run, baseline) == (0, 0, 0)
+    assert script.compare(run, script.Run()) is None
+
+
+def test_runs_with_several_seeds_are_combined(run_benchmark, get_rows,
+                                              arithmetic_task):
+    run_benchmark(arithmetic_task, ['2', '3', 'x', ''], ['2', '3', '4', ''])
+    run_benchmark(arithmetic_task, ['2', '3', 'x', 'x'], ['2', '3', '4', 'x'],
+                  seed=1)
+
+    baseline, operator = get_rows()
+
+    assert baseline == ['arithmetic', 'baseline', '8', '50.0%', '', '12.5%']
+    assert operator[:4] == [
+        'arithmetic', 'ProbabilityThreshold(min_probability=0.1)', '8', '75.0%'
+    ]
+    assert operator[4].startswith('+25.0 (+0.0 to +')
+    assert operator[5] == '12.5%'
+
+
+def test_models_are_not_mixed(run_benchmark, get_rows, arithmetic_task):
+    run_benchmark(arithmetic_task, ['2'] * 4, ['2'] * 4, model='a')
+    run_benchmark(arithmetic_task, ['x'] * 4, ['x'] * 4, model='b')
+
+    assert [row[3] for row in get_rows()] == ['25.0%', '25.0%', '0.0%', '0.0%']
+
+
+def test_official_scores_are_read(monkeypatch, run_benchmark, get_rows):
+    documents = {
+        'ifbench': [{
+            'prompt': 'a'
+        }, {
+            'prompt': 'b'
+        }],
+        'livecodebench_v6': [{
+            'question_id': name,
+            'contest_date': '',
+            'question_content': name,
+            'starter_code': ''
+        } for name in ('1', '2')]
+    }
+    for task, docs in documents.items():
+        task_config = dict(tasks.EXPORTED_TASKS[task])
+        task_config.pop('dataset_path', None)
+        split = task_config['test_split']
+        data = {split: datasets.Dataset.from_list(docs)}
+        task_config['custom_dataset'] = lambda data=data, **_: data
+        monkeypatch.setitem(tasks.EXPORTED_TASKS, task, task_config)
+        output_dir = run_benchmark(task, ['x', 'y'], ['x', 'y'], model=task)
+
+        assert [row[3] for row in get_rows()][-2:] == ['not scored'] * 2
+
+        write_official_scores(output_dir / f'baseline_{task}', docs, False)
+        write_official_scores(output_dir / f'ProbabilityThreshold_{task}', docs,
+                              True)
+
+        assert [row[3] for row in get_rows()][-2:] == ['0.0%', '100.0%']
+
+
+def test_missing_runs_raise(get_rows, capsys):
+    with pytest.raises(SystemExit):
+        get_rows()
+
+    assert 'no finished runs found' in capsys.readouterr().err

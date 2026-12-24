@@ -1,6 +1,6 @@
 """Provides shared feature extraction logic for RL observations."""
 
-from typing import Any, Sequence
+from typing import Sequence
 
 import numpy as np
 from torch import Tensor
@@ -10,7 +10,7 @@ OBSERVATION_SIZE = 5
 
 def compute_observation(probabilities: Tensor, position: int, step_count: int,
                         max_seq_length: int,
-                        history: Sequence[Any]) -> np.ndarray:
+                        history: Sequence[str]) -> np.ndarray:
     """Computes the observation vector from generation state.
 
     Args:
@@ -18,8 +18,8 @@ def compute_observation(probabilities: Tensor, position: int, step_count: int,
         position: The position of the chosen token in `probabilities`.
         step_count: The number of new tokens generated so far.
         max_seq_length: The maximum allowed sequence length (for normalization).
-        history: A sequence of recently generated tokens (ids or strings) to
-            check for repetition.
+        history: The recently generated tokens, decoded one by one, to check for
+            repetition.
 
     Returns:
         A numpy array of shape (OBSERVATION_SIZE,) containing:

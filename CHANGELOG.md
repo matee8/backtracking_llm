@@ -93,6 +93,8 @@ wrong answers.
 -   A `top_k` of 1 crashed operators.
 -   Trained RL policies could not be used for generation, because they were
     saved and loaded with different algorithms.
+-   RL policies saw other repetition values during generation than in training
+    when several tokens decode to the same text, as in emoji.
 -   RL training crashed with `device: auto`, and stopped at random during the
     environment check.
 -   The settings `judge_prompt_template` and `max_retries` had no effect.

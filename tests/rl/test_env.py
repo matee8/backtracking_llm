@@ -146,6 +146,8 @@ def test_operator_sees_same_observations_as_in_training(monkeypatch,
                           RewardShaper(ShapingConfig()),
                           EnvConfig(max_seq_length=20))
     env.reset()
+    # Several tokens decode to the same text, like parts of an emoji.
+    env.session.tokenizer.decode.side_effect = lambda ids, **_: str(ids % 3)
     expected = [env.step(0)[0] for _ in range(20)]
 
     policy = MagicMock()

@@ -134,14 +134,18 @@ class BacktrackingEnv(Env):
         step_result = self.session.step()
         self._step_count += 1
 
-        generated_tokens = self.session.token_ids[0,
-                                                  self.session.prompt_length:]
+        # Operators only see decoded tokens, so training must use them too.
+        generated_ids = self.session.token_ids[0, self.session.prompt_length:]
+        recent_tokens = [
+            self.session.tokenizer.decode(token_id)
+            for token_id in generated_ids[-5:].tolist()
+        ]
         observation = features.compute_observation(
             probabilities=step_result.probabilities,
             position=step_result.position,
             step_count=self.session.generated_token_count,
             max_seq_length=self.config.max_seq_length,
-            history=generated_tokens[-5:].tolist())
+            history=recent_tokens)
         reward = self.shaper(action, observation)
 
         # The step limit does not count as truncation. Truncated episodes earn

@@ -2,9 +2,8 @@
 
 import logging
 
-from sb3_contrib import RecurrentPPO
-from stable_baselines3.common import env_checker
-from stable_baselines3.common.vec_env import DummyVecEnv
+from stable_baselines3 import PPO
+from stable_baselines3.common import callbacks, env_checker, utils
 
 from backtracking_llm.generation import Generator, GenerationSession
 from backtracking_llm.rl.config import RLConfig
@@ -12,7 +11,6 @@ from backtracking_llm.rl.data import PromptProvider
 from backtracking_llm.rl.rewards import RewardShaper
 from backtracking_llm.rl.env import BacktrackingEnv
 from backtracking_llm.rl.judges import AnswerJudge, Judge, OpenAIJudge
-from backtracking_llm.rl.wrapper import SB3LstmWrapper
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +33,7 @@ class RLTrainer:
         self.config = config
         self.generator = Generator.from_pretrained(config.model_name_or_path,
                                                    **config.model_kwargs)
-        self.generator.model.to(config.device)  # type: ignore
+        self.generator.model.to(utils.get_device(config.device))  # type: ignore
         self.generator.model.eval()
         self.judge: Judge = AnswerJudge()
         if config.judge is not None:
@@ -61,23 +59,18 @@ class RLTrainer:
                 prompt=prompt,
                 max_new_tokens=self.config.env.max_seq_length)
 
-        def env_factory() -> SB3LstmWrapper:
-            """Creates the base environment for the VecEnv."""
-            env = BacktrackingEnv(session_factory=session_factory,
-                                  prompt_provider=prompt_provider,
-                                  judge=self.judge,
-                                  shaper=self.shaper,
-                                  config=self.config.env)
-            return SB3LstmWrapper(env)
+        env = BacktrackingEnv(session_factory=session_factory,
+                              prompt_provider=prompt_provider,
+                              judge=self.judge,
+                              shaper=self.shaper,
+                              config=self.config.env)
 
         logger.info('Verifying environment compatibility...')
-        env_checker.check_env(env_factory())
+        env_checker.check_env(env)
         logger.info('Environment check passed.')
 
-        env = DummyVecEnv([env_factory])
-
-        agent = RecurrentPPO(
-            policy=self.config.training.policy_type,
+        agent = PPO(
+            policy='MlpPolicy',
             env=env,
             learning_rate=self.config.training.learning_rate,
             n_steps=self.config.training.n_steps,
@@ -86,17 +79,20 @@ class RLTrainer:
             gamma=self.config.training.gamma,
             ent_coef=self.config.training.ent_coef,
             seed=self.config.training.seed,
-            device=self.config.device,
+            device='cpu',
             verbose=1,
         )
 
         logger.info('Starting agent training for %d timesteps...',
                     self.config.training.total_timesteps)
+        output_dir = self.config.output_dir
         agent.learn(total_timesteps=self.config.training.total_timesteps,
+                    callback=callbacks.CheckpointCallback(
+                        save_freq=self.config.training.n_steps,
+                        save_path=str(output_dir / 'checkpoints'),
+                        name_prefix='policy'),
                     progress_bar=True)
 
-        output_dir = self.config.output_dir
-        output_dir.mkdir(parents=True, exist_ok=True)
         model_path = output_dir / 'policy.zip'
         agent.save(model_path)
 

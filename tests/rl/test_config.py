@@ -136,7 +136,6 @@ class TestTrainingConfig:
 
     def test_default_values(self):
         config = TrainingConfig()
-        assert config.policy_type == 'MlpLstmPolicy'
         assert config.total_timesteps == 10000
         assert config.learning_rate == 3e-4
         assert config.n_steps == 2048
@@ -147,8 +146,7 @@ class TestTrainingConfig:
         assert config.seed is None
 
     def test_custom_values(self):
-        config = TrainingConfig(policy_type='CnnPolicy',
-                                total_timesteps=50000,
+        config = TrainingConfig(total_timesteps=50000,
                                 learning_rate=1e-3,
                                 n_steps=1024,
                                 batch_size=32,
@@ -156,7 +154,6 @@ class TestTrainingConfig:
                                 gamma=0.95,
                                 ent_coef=0.05,
                                 seed=42)
-        assert config.policy_type == 'CnnPolicy'
         assert config.total_timesteps == 50000
         assert config.learning_rate == 1e-3
         assert config.n_steps == 1024
@@ -185,10 +182,6 @@ class TestTrainingConfig:
         with pytest.raises(ValueError,
                            match='`learning_rate` must be positive'):
             TrainingConfig(learning_rate=-1e-4)
-
-    def test_invalid_policy_type_raises(self):
-        with pytest.raises(ValueError, match='Unsupported policy_type'):
-            TrainingConfig(policy_type='InvalidPolicy')
 
     def test_zero_n_steps_raises(self):
         with pytest.raises(ValueError, match='`n_steps` must be positive'):
@@ -221,11 +214,6 @@ class TestTrainingConfig:
     def test_gamma_above_one_raises(self):
         with pytest.raises(ValueError, match='`gamma` must be between 0 and 1'):
             TrainingConfig(gamma=1.1)
-
-    def test_supported_policy_types(self):
-        for policy in ('MlpPolicy', 'CnnPolicy', 'MultiInputPolicy'):
-            config = TrainingConfig(policy_type=policy)
-            assert config.policy_type == policy
 
     def test_seed_zero_is_valid(self):
         config = TrainingConfig(seed=0)

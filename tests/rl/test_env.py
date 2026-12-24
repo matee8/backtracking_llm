@@ -245,7 +245,7 @@ def test_operator_sees_same_observations_as_in_training(monkeypatch,
     policy.action_space = env.action_space
     policy.predict.return_value = (0, None)
     monkeypatch.setattr('backtracking_llm.rl.operators.PPO.load',
-                        lambda _: policy)
+                        lambda _, **__: policy)
     session = make_session('hi', operator=RlPolicyOperator(tmp_path, 20))
     while not session.done:
         session.step()

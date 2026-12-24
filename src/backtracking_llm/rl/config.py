@@ -89,11 +89,10 @@ class TrainingConfig:
     """Configuration for RL training.
 
     Attributes:
-        policy_type: SB3 policy class name (MlpPolicy, CnnPolicy, 
-            MultiInputPolicy).
         total_timesteps: Total environment steps to train for.
         learning_rate: Learning rate for optimizer.
-        n_steps: Number of steps per rollout.
+        n_steps: Number of steps per rollout. The policy is saved to a
+            checkpoint after each one.
         batch_size: Minibatch size for updates.
         n_epochs: Number of epochs per update.
         gamma: Discount factor for rewards.
@@ -102,7 +101,6 @@ class TrainingConfig:
         seed: Random seed for reproducibility.
     """
 
-    policy_type: str = 'MlpLstmPolicy'
     total_timesteps: int = 10000
     learning_rate: float = 3e-4
     n_steps: int = 2048
@@ -114,12 +112,6 @@ class TrainingConfig:
 
     def __post_init__(self):
         """Validate training configuration."""
-        supported_policies = ('MlpPolicy', 'CnnPolicy', 'MultiInputPolicy',
-                              'MlpLstmPolicy')
-        if self.policy_type not in supported_policies:
-            raise ValueError(f'Unsupported policy_type `{self.policy_type}`. '
-                             f"Supported: {'`, `'.join(supported_policies)}")
-
         if self.total_timesteps < 1:
             raise ValueError('`total_timesteps` must be positive')
         if self.learning_rate <= 0:
@@ -178,7 +170,9 @@ class RLConfig:
         env: Environment configuration.
         training: Training configuration.
         output_dir: Directory for saving outputs.
-        device: Device for training ("auto", "cpu", "cuda", etc.).
+        device: Device for the language model ("auto", "cpu", "cuda", etc.).
+            With "auto", a GPU is used if there is one. The small policy always
+            runs on the CPU.
     """
 
     model_name_or_path: str

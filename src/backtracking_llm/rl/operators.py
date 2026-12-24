@@ -50,7 +50,7 @@ class RlPolicyOperator:
         if not policy_path.exists():
             raise FileNotFoundError(f'Policy file not found at {policy_path}')
 
-        self.model = PPO.load(policy_path)
+        self.model = PPO.load(policy_path, device='cpu')
 
         if self.model.observation_space.shape != (features.OBSERVATION_SIZE,):
             raise ValueError(

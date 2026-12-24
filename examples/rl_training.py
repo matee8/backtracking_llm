@@ -8,6 +8,8 @@ import logging
 import sys
 from pathlib import Path
 
+from transformers import AutoTokenizer
+
 from backtracking_llm.rl.config import (RLConfig, EnvConfig, TrainingConfig,
                                         ShapingConfig)
 from backtracking_llm.rl.data import TextFilePromptProvider
@@ -20,16 +22,19 @@ logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s',
                     stream=sys.stdout)
 
+MODEL_NAME = 'Qwen/Qwen2.5-0.5B-Instruct'
+
 
 def create_dummy_prompts(file_path: Path) -> None:
     """Creates a dummy prompt file for the example."""
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
     with open(file_path, 'w', encoding='utf-8') as f:
         for a, b in [(3, 4), (12, 30), (25, 17), (8, 9), (40, 2)]:
-            f.write(
-                json.dumps({
-                    'prompt': f'Question: What is {a} + {b}?\nAnswer:',
-                    'answer': a + b
-                }) + '\n')
+            messages = [{'role': 'user', 'content': f'What is {a} + {b}?'}]
+            prompt = tokenizer.apply_chat_template(messages,
+                                                   tokenize=False,
+                                                   add_generation_prompt=True)
+            f.write(json.dumps({'prompt': prompt, 'answer': a + b}) + '\n')
     logging.info('Created dummy prompt file at: %s', file_path)
 
 
@@ -53,7 +58,7 @@ def main() -> None:
         # 2. Define Configuration
         # We use small values to make this example run quickly on CPU.
         config = RLConfig(
-            model_name_or_path='Qwen/Qwen2.5-0.5B-Instruct',
+            model_name_or_path=MODEL_NAME,
             device='cpu',
             output_dir=Path('rl_example_output'),
             env=EnvConfig(max_backtrack=3, max_seq_length=64),
@@ -61,8 +66,7 @@ def main() -> None:
                 total_timesteps=512,  # Very short run
                 n_steps=128,
                 batch_size=32,
-                n_epochs=2,
-                policy_type='MlpLstmPolicy'),
+                n_epochs=2),
             shaping=ShapingConfig(backtrack_action_penalty=0.05,
                                   repetition_penalty_weight=0.1))
 

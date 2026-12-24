@@ -306,7 +306,8 @@ judge:
 backtracking-llm-train-rl --config rl_config.yaml --prompts prompts.jsonl
 ```
 
-This will save a `policy.zip` file in your output directory.
+This will save a `policy.zip` file in your output directory, and a checkpoint in
+`checkpoints/` after every `n_steps` training steps.
 
 **4. Use the Trained Policy**
 

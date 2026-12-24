@@ -162,73 +162,7 @@ class GenerationSession:
         if self._done:
             raise RuntimeError('Cannot step: generation is already done.')
 
-        # A failed model call can leave the cache partly updated, so it is only
-        # kept after the call succeeds.
-        cache, self._cache = self._cache, None
-        new_input_ids = self._input_ids[:, -1:]
-        if cache is None:
-            cache = RollbackCache(self.model.config)
-            new_input_ids = self._input_ids
-
-        with torch.inference_mode():
-            outputs = self.model(input_ids=new_input_ids,
-                                 past_key_values=cache,
-                                 use_cache=True)
-            next_token_logits = outputs.logits[:, -1, :]
-            cache.save(self._input_ids.shape[1])
-        self._cache = cache
-
-        if self.temperature > 0:
-            next_token_logits = next_token_logits / self.temperature
-
-        position = self._input_ids.shape[1]
-        banned = sorted(self._banned_token_ids.get(position, ()))
-        if banned:
-            next_token_logits = next_token_logits.index_fill(
-                -1, torch.tensor(banned, device=next_token_logits.device),
-                float('-inf'))
-
-        vocab_size = next_token_logits.shape[-1]
-        top_k = min(self.top_k, vocab_size - len(banned))
-
-        top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
-        top_k_probs = F.softmax(top_k_logits, dim=-1)
-
-        if self.temperature > 0:
-            chosen_index = torch.multinomial(self._filter_top_p(top_k_probs),
-                                             num_samples=1)
-        else:
-            chosen_index = top_k_probs.argmax(dim=-1, keepdim=True)
-        next_token_id = top_k_indices[0, chosen_index].item()
-        logger.debug('Sampled token ID: %d', next_token_id)
-
-        backtrack_count = 0
-        if self.operator is not None:
-            token_str = self.tokenizer.decode(next_token_id)
-            requested_count = self.operator(top_k_logits.squeeze(0),
-                                            top_k_probs.squeeze(0),
-                                            int(chosen_index.item()), token_str)
-            if (self._generated_token_count + 1) % self.backtrack_every_n == 0:
-                backtrack_count = requested_count
-            if backtrack_count > 0:
-                logger.info('Operator requested backtrack of %d tokens.',
-                            backtrack_count)
-
-        self._input_ids = torch.cat([
-            self._input_ids,
-            torch.tensor([[next_token_id]], device=self.model.device)
-        ],
-                                    dim=-1)
-        self._generated_token_count += 1
-
-        self._done = self._should_stop()
-        if self._done:
-            logger.info('Generation finished. Total tokens generated: %d.',
-                        self._generated_token_count)
-
-        return StepResult(token_id=int(next_token_id),
-                          probabilities=top_k_probs.squeeze(0),
-                          backtrack_count=backtrack_count)
+        return self._append_token(self._compute_logits())
 
     def backtrack(self, n_tokens: int) -> None:
         """Remove the last n tokens from the generation.
@@ -293,6 +227,92 @@ class GenerationSession:
         return (f'<GenerationSession generated={self._generated_token_count}/'
                 f'{self.max_new_tokens}, done={self._done}, '
                 f'prompt_len={self.prompt_length}>')
+
+    def _compute_logits(self) -> Tensor:
+        """Runs the model on the tokens that are not in the cache yet.
+
+        Returns:
+            The logits of the next token, of shape (1, vocab_size).
+        """
+        # A failed model call can leave the cache partly updated, so it is only
+        # kept after the call succeeds.
+        cache, self._cache = self._cache, None
+        new_input_ids = self._input_ids[:, -1:]
+        if cache is None:
+            cache = RollbackCache(self.model.config)
+            new_input_ids = self._input_ids
+
+        with torch.inference_mode():
+            outputs = self.model(input_ids=new_input_ids,
+                                 past_key_values=cache,
+                                 use_cache=True)
+            next_token_logits = outputs.logits[:, -1, :]
+            cache.save(self._input_ids.shape[1])
+        self._cache = cache
+
+        return next_token_logits
+
+    def _append_token(self, next_token_logits: Tensor) -> StepResult:
+        """Chooses the next token, consults the operator and adds the token.
+
+        Args:
+            next_token_logits: The logits of the next token, of shape
+                (1, vocab_size).
+
+        Returns:
+            StepResult with token information and backtracking request.
+        """
+        if self.temperature > 0:
+            next_token_logits = next_token_logits / self.temperature
+
+        position = self._input_ids.shape[1]
+        banned = sorted(self._banned_token_ids.get(position, ()))
+        if banned:
+            next_token_logits = next_token_logits.index_fill(
+                -1, torch.tensor(banned, device=next_token_logits.device),
+                float('-inf'))
+
+        vocab_size = next_token_logits.shape[-1]
+        top_k = min(self.top_k, vocab_size - len(banned))
+
+        top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
+        top_k_probs = F.softmax(top_k_logits, dim=-1)
+
+        if self.temperature > 0:
+            chosen_index = torch.multinomial(self._filter_top_p(top_k_probs),
+                                             num_samples=1)
+        else:
+            chosen_index = top_k_probs.argmax(dim=-1, keepdim=True)
+        next_token_id = top_k_indices[0, chosen_index].item()
+        logger.debug('Sampled token ID: %d', next_token_id)
+
+        backtrack_count = 0
+        if self.operator is not None:
+            token_str = self.tokenizer.decode(next_token_id)
+            requested_count = self.operator(top_k_logits.squeeze(0),
+                                            top_k_probs.squeeze(0),
+                                            int(chosen_index.item()), token_str)
+            if (self._generated_token_count + 1) % self.backtrack_every_n == 0:
+                backtrack_count = requested_count
+            if backtrack_count > 0:
+                logger.info('Operator requested backtrack of %d tokens.',
+                            backtrack_count)
+
+        self._input_ids = torch.cat([
+            self._input_ids,
+            torch.tensor([[next_token_id]], device=self.model.device)
+        ],
+                                    dim=-1)
+        self._generated_token_count += 1
+
+        self._done = self._should_stop()
+        if self._done:
+            logger.info('Generation finished. Total tokens generated: %d.',
+                        self._generated_token_count)
+
+        return StepResult(token_id=int(next_token_id),
+                          probabilities=top_k_probs.squeeze(0),
+                          backtrack_count=backtrack_count)
 
     def _filter_top_p(self, probabilities: Tensor) -> Tensor:
         """Returns the leading tokens that top-p sampling may choose from.

@@ -34,7 +34,9 @@ class EvaluationConfig:
     """Configuration for an lm-evaluation-harness run.
 
     Attributes:
-        tasks: A list of task names to run, compatible with lm-eval.
+        tasks: A list of task names to run, compatible with lm-eval. `ifbench`
+            and `livecodebench_v6` are also supported. Their responses are saved
+            in the format of their official scorers.
         num_fewshot: The number of few-shot examples to provide in the prompt.
         limit: The maximum number of samples to evaluate from the dataset. If
             None, the entire dataset is used.

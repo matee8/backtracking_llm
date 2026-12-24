@@ -5,7 +5,7 @@ import logging
 from typing import Any, Dict
 from pathlib import Path
 
-from backtracking_llm.benchmark import resolution
+from backtracking_llm.benchmark import resolution, tasks
 from backtracking_llm.benchmark.config import BenchmarkingConfig
 from backtracking_llm.benchmark.evaluator import Evaluator
 from backtracking_llm.benchmark.hpo import HyperparameterOptimizer
@@ -91,6 +91,7 @@ class BenchmarkRunner:
         if results:
             _save_results_json(results,
                                self._output_dir / 'baseline_results.json')
+            tasks.export_responses(results, self._output_dir, 'baseline')
             try:
                 primary_task = self.config.evaluation.tasks[0]
                 score = Evaluator.extract_primary_score(results,
@@ -155,3 +156,4 @@ class BenchmarkRunner:
                                 operator, response_log)
 
         _save_results_json(results, self._output_dir / f'{op_name}_eval.json')
+        tasks.export_responses(results, self._output_dir, op_name)

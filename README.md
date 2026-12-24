@@ -202,6 +202,24 @@ interrupted, start it again with the same configuration to continue. Delete that
 directory to generate everything again, for example after changing a policy file
 that an operator loads.
 
+The tasks `ifbench` and `livecodebench_v6` need their official scorers. The
+runner saves the responses in the right format, but no score. Use the scorers
+like this, from a clone of [IFBench](https://github.com/allenai/IFBench) or
+[LiveCodeBench](https://github.com/LiveCodeBench/LiveCodeBench):
+
+```bash
+python -m run_eval --input_data=data/IFBench_test.jsonl \
+    --input_response_data=baseline_ifbench.jsonl --output_dir=eval
+python -m lcb_runner.runner.custom_evaluator --release_version release_v6 \
+    --custom_output_file baseline_livecodebench_v6.json
+```
+
+LiveCodeBench runs the generated code, so use a container or a separate machine.
+Its scorer needs a version of `datasets` below 4. It must load exactly the
+problems that were answered, and only checks their number. For a short test, use
+`limit: 12` and add `--start_date 2025-04-05` to the scorer. The IFBench scorer
+counts prompts without a response as failed.
+
 To load a model in 4 bits, add:
 
 ```yaml

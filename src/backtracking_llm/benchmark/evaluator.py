@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 
 import lm_eval
 
+from backtracking_llm.benchmark import tasks
 from backtracking_llm.benchmark.config import EvaluationConfig, GenerationConfig
 from backtracking_llm.benchmark.model import BacktrackingLM
 from backtracking_llm.benchmark.responses import ResponseLog
@@ -68,7 +69,10 @@ class Evaluator:
 
         results = lm_eval.simple_evaluate(
             model=lm,
-            tasks=self.config.tasks,
+            tasks=[
+                tasks.EXPORTED_TASKS.get(task, task)
+                if isinstance(task, str) else task for task in self.config.tasks
+            ],
             limit=self.config.limit,
             num_fewshot=self.config.num_fewshot,
             apply_chat_template=self.config.apply_chat_template,

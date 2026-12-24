@@ -4,8 +4,10 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 import torch
+from tokenizers import Tokenizer, decoders, models
 from transformers import (LlamaConfig, LlamaForCausalLM, PreTrainedModel,
-                          PreTrainedTokenizer, TopPLogitsWarper)
+                          PreTrainedTokenizer, PreTrainedTokenizerFast,
+                          TopPLogitsWarper)
 
 from backtracking_llm.generation import Generator, GenerationSession
 from backtracking_llm.decision import (EntropyThreshold, LogitThreshold,
@@ -727,3 +729,104 @@ def test_generate_applies_top_p(mock_model, mock_tokenizer):
 
     generated_ids = mock_tokenizer.decode.call_args[0][0]
     assert generated_ids.tolist() == [0] * 50
+
+
+def make_byte_tokenizer(decoder, byte_tokens, words):
+    """Builds a tokenizer with 256 byte tokens, some words and one special."""
+    vocab = {token: i for i, token in enumerate([*byte_tokens, *words])}
+    tokenizer = Tokenizer(models.BPE(vocab, []))
+    tokenizer.decoder = decoder
+    fast = PreTrainedTokenizerFast(tokenizer_object=tokenizer)
+    fast.add_special_tokens({'additional_special_tokens': ['<special>']})
+    return fast
+
+
+def byte_level_tokenizer():
+    """Imitates GPT-2 and Qwen, which map every byte to a character."""
+    printable = [*range(33, 127), *range(161, 173), *range(174, 256)]
+    others = [b for b in range(256) if b not in printable]
+    characters = {b: chr(b) for b in printable}
+    characters.update({b: chr(256 + i) for i, b in enumerate(others)})
+    return make_byte_tokenizer(decoders.ByteLevel(),
+                               [characters[b] for b in range(256)],
+                               ['User', '\u0120User', 'er:'])
+
+
+def byte_fallback_tokenizer():
+    """Imitates Llama, which drops the first space of a decoded text."""
+    decoder = decoders.Sequence([
+        decoders.Replace('\u2581', ' '),
+        decoders.ByteFallback(),
+        decoders.Fuse(),
+        decoders.Strip(' ', 1, 0),
+    ])
+    return make_byte_tokenizer(decoder, [f'<0x{b:02X}>' for b in range(256)],
+                               ['User', '\u2581User', 'er:'])
+
+
+WORD, SPACE_WORD, SUFFIX, SPECIAL = range(256, 260)
+
+
+def scripted_session(mock_model, tokenizer, token_ids, stop_sequences):
+    """Creates a session in which the model generates the given tokens."""
+    mock_model.side_effect = [
+        MagicMock(logits=torch.eye(260)[token_id].view(1, 1, -1))
+        for token_id in token_ids
+    ]
+    session_tokenizer = MagicMock(eos_token_id=None)
+    session_tokenizer.decode.side_effect = tokenizer.decode
+    session_tokenizer.return_value.to.return_value.input_ids = torch.tensor(
+        [[WORD]])
+    return GenerationSession(mock_model,
+                             session_tokenizer,
+                             prompt='hi',
+                             top_k=1,
+                             max_new_tokens=len(token_ids),
+                             stop_sequences=stop_sequences)
+
+
+@pytest.mark.parametrize('make_tokenizer',
+                         [byte_level_tokenizer, byte_fallback_tokenizer])
+@pytest.mark.parametrize('stop_sequences, token_ids', [
+    (['User:'], [WORD, SPACE_WORD, *b':']),
+    ([' User:'], [SPACE_WORD, SPACE_WORD, *b':']),
+    ([':', 'a much longer stop sequence'], [WORD, SUFFIX]),
+    (['User:'], [WORD, *[SPECIAL] * 20, *b':']),
+    (['\U0001f600'], list('\U0001f600'.encode())),
+    (['\u00e9\U0001f600!'], list('\u00e9\U0001f600!'.encode())),
+    ([''], [WORD]),
+    (['missing'], [WORD, SUFFIX, SPECIAL, *'\u00e9'.encode()]),
+])
+@pytest.mark.parametrize(
+    'prefix',
+    [[], [WORD] * 50, list('\U0001f600'.encode()) * 20])
+def test_stop_sequences_match_full_decoding(mock_model, make_tokenizer,
+                                            stop_sequences, token_ids, prefix):
+    tokenizer = make_tokenizer()
+    generated = prefix + token_ids + [WORD]
+    session = scripted_session(mock_model, tokenizer, generated, stop_sequences)
+
+    n_steps = 0
+    while not session.done:
+        session.step()
+        n_steps += 1
+
+    texts = (tokenizer.decode(generated[:end], skip_special_tokens=True)
+             for end in range(1, len(generated)))
+    expected = next((i for i, text in enumerate(texts, 1) if any(
+        text.endswith(s) for s in stop_sequences)), len(generated))
+    assert n_steps == expected
+
+
+def test_stop_sequences_decode_only_the_end(mock_model):
+    generated = [WORD] * 200
+    session = scripted_session(mock_model, byte_level_tokenizer(), generated,
+                               ['User:'])
+
+    for _ in generated:
+        session.step()
+
+    decoded_lengths = [
+        len(call.args[0]) for call in session.tokenizer.decode.call_args_list
+    ]
+    assert max(decoded_lengths) <= 10

@@ -338,17 +338,27 @@ class GenerationSession:
             logger.debug('Stopping: EOS token detected')
             return True
 
-        if self.stop_sequences:
-            newly_generated_ids = self._input_ids[0, self.prompt_length:]
-            current_output = self.tokenizer.decode(newly_generated_ids,
-                                                   skip_special_tokens=True)
-            if (any(
-                    current_output.endswith(seq)
-                    for seq in self.stop_sequences)):
-                logger.debug('Stopping: stop sequence detected')
-                return True
+        if self.stop_sequences and self._ends_with_stop_sequence():
+            logger.debug('Stopping: stop sequence detected')
+            return True
 
         return False
+
+    def _ends_with_stop_sequence(self) -> bool:
+        """Checks the end of the output, decoding as few tokens as possible."""
+        max_length = max(len(sequence) for sequence in self.stop_sequences)
+        output_ids = self._input_ids[0, self.prompt_length:]
+        n_tokens = max_length + 1
+
+        while True:
+            text = self.tokenizer.decode(output_ids[-n_tokens:],
+                                         skip_special_tokens=True)
+            # Starting inside a character that spans several tokens decodes to
+            # replacement characters, so more tokens are needed.
+            is_reliable = len(text) >= max_length and '\ufffd' not in text
+            if is_reliable or n_tokens >= len(output_ids):
+                return text.endswith(tuple(self.stop_sequences))
+            n_tokens *= 2
 
 
 class Generator:

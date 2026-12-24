@@ -597,15 +597,17 @@ class Generator:
                 backtracking should occur. Every prompt uses its own copy.
             seeds: One seed for each prompt. If None, PyTorch's global random
                 state is used.
-            **generation_kwargs: Additional keyword arguments of `generate`.
+            **generation_kwargs: Additional keyword arguments of `generate`,
+                except `seed`.
 
         Returns:
             The generated texts, without the prompts, in the order of `prompts`.
 
         Raises:
             ValueError: If `batch_size` is not a positive integer, if `seeds`
-                and `prompts` differ in length, if `generate` rejects an
-                argument, or if the model does not support batches.
+                and `prompts` differ in length, if `seed` is given, if
+                `generate` rejects an argument, or if the model does not support
+                batches.
         """
         outputs = [''] * len(prompts)
         for index, text in self.stream_batch(prompts, batch_size, operator,
@@ -629,13 +631,19 @@ class Generator:
         """
         if batch_size < 1:
             raise ValueError('`batch_size` must be a positive integer')
+        if 'seed' in generation_kwargs:
+            raise ValueError('`seed` is not supported in batches. Use `seeds` '
+                             'with one seed for each prompt')
         if seeds is None:
             seeds = [None] * len(prompts)
         elif len(seeds) != len(prompts):
             raise ValueError('`seeds` must contain one seed for each prompt')
 
         waiting = deque(enumerate(zip(prompts, seeds)))
-        operators = [copy.deepcopy(operator) for _ in range(batch_size)]
+        operators = [
+            copy.deepcopy(operator)
+            for _ in range(min(batch_size, len(prompts)))
+        ]
         restarting: List[Tuple[int, GenerationSession,
                                Optional[RollbackCache]]] = []
         rows: List[Tuple[int, GenerationSession]] = []

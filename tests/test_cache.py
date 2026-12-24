@@ -363,6 +363,29 @@ def test_batch_raises_for_invalid_batch_size(generator):
         generator.generate_batch(PROMPTS, batch_size=0)
 
 
+def test_batch_raises_for_single_seed(generator):
+    with pytest.raises(ValueError, match='Use `seeds`'):
+        generator.generate_batch(PROMPTS, batch_size=2, seed=0)
+
+
+def test_batch_copies_operator_at_most_once_per_prompt(generator):
+    n_copies = 0
+
+    class CountCopies(BacktrackOnce):
+
+        def __deepcopy__(self, _):
+            nonlocal n_copies
+            n_copies += 1
+            return CountCopies(self.at_token, self.n_tokens)
+
+    generator.generate_batch(PROMPTS[:2],
+                             batch_size=16,
+                             operator=CountCopies(at_token=6, n_tokens=3),
+                             max_new_tokens=8)
+
+    assert n_copies == 2
+
+
 def test_batch_raises_for_layers_it_cannot_restore(monkeypatch, generator):
     monkeypatch.setattr(cache_lib.RollbackCache, '_can_restore_layers',
                         lambda _: False)

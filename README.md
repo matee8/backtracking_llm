@@ -152,14 +152,15 @@ print(f"Completion: {completion}")
 `think_end_token`, e.g. `</think>`, to leave the reasoning out of the result.
 
 To process several prompts at the same time, use `generate_batch`. It takes the
-same options:
+same options, but `seeds` with one seed for each prompt instead of `seed`:
 
 ```python
 completions = generator.generate_batch(
     ['Once upon a time', 'The capital of France is'],
     batch_size=2,
     operator=repetition_operator,
-    max_new_tokens=50
+    max_new_tokens=50,
+    seeds=[0, 1]
 )
 ```
 

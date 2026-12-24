@@ -45,7 +45,19 @@ class BenchmarkRunner:
 
         Args:
             config: The main configuration object for the entire run.
+
+        Raises:
+            ValueError: If `operator_to_tune` is not a valid decision Operator,
+                or if lm-eval cannot score the first task for tuning.
         """
+        # Fail before the model is loaded and the baseline has run.
+        if config.operator_to_tune:
+            resolution.resolve_operator_class(config.operator_to_tune)
+            primary_task = str(config.evaluation.tasks[0])
+            if config.hpo and primary_task in tasks.EXPORTED_TASKS:
+                raise ValueError(f"Cannot tune on '{primary_task}', because "
+                                 'only its official tool can score it.')
+
         self.config = config
         self.generator = Generator.from_pretrained(
             config.model_name_or_path, **{

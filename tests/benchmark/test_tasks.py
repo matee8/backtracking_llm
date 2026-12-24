@@ -11,7 +11,7 @@ import pytest
 
 from backtracking_llm.benchmark import tasks
 from backtracking_llm.benchmark.config import (BenchmarkingConfig,
-                                               EvaluationConfig, HPOConfig)
+                                               EvaluationConfig)
 from backtracking_llm.benchmark.runner import BenchmarkRunner
 
 
@@ -119,16 +119,6 @@ def test_livecodebench_code_is_exported(mock_generator, run):
         'question_id': 'abc1',
         'code_list': ['']
     }]
-
-
-def test_tuning_on_exported_task_raises_error(mock_generator, run):
-    with pytest.raises(ValueError, match="Cannot tune on 'ifbench'"):
-        run('ifbench',
-            run_baseline=False,
-            operator_to_tune='ProbabilityThreshold',
-            hpo=HPOConfig(n_trials=1, search_space={}))
-
-    mock_generator.stream_batch.assert_not_called()
 
 
 def test_tasks_scored_by_lm_eval_are_not_exported(run, arithmetic_task):

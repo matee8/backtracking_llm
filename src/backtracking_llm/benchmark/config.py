@@ -46,14 +46,15 @@ class EvaluationConfig:
         enable_thinking: Whether the chat template turns thinking on. If None,
             the template decides.
         think_end_token: The token with which the model ends its thinking, such
-            as `</think>`. Required if `enable_thinking` is True. The text
-            before it is not scored.
+            as `</think>`. Required if `enable_thinking` is True, and not
+            allowed otherwise. The text before it is not scored.
         batch_size: How many responses to generate at the same time.
         seed: The seed for choosing tokens and tuning parameters.
 
     Raises:
         ValueError: If `enable_thinking` is True without `apply_chat_template`
-            or without `think_end_token`.
+            or without `think_end_token`, or if `think_end_token` is given
+            without `enable_thinking`.
     """
     tasks: List[Union[str, Dict, object]]
     num_fewshot: int = 0
@@ -73,6 +74,9 @@ class EvaluationConfig:
         if self.enable_thinking and not self.think_end_token:
             raise ValueError('`enable_thinking` requires `think_end_token`, '
                              'e.g. `</think>`')
+        if self.think_end_token and not self.enable_thinking:
+            raise ValueError(
+                '`think_end_token` requires `enable_thinking` to be True')
 
 
 @dataclasses.dataclass

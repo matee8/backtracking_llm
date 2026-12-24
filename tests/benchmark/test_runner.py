@@ -21,6 +21,23 @@ from backtracking_llm.decision import Never
 class TestBenchmarkRunner:
     """Tests the BenchmarkRunner class."""
 
+    @pytest.mark.parametrize('operator, task, message', [
+        ('Misspelled', 'task', "'Misspelled' is not a valid Operator"),
+        ('ProbabilityThreshold', 'ifbench', "Cannot tune on 'ifbench'"),
+    ])
+    def test_invalid_settings_raise_before_model_loads(self,
+                                                       mock_from_pretrained,
+                                                       operator, task, message):
+        config = BenchmarkingConfig(model_name_or_path='test',
+                                    evaluation=EvaluationConfig(tasks=[task]),
+                                    operator_to_tune=operator,
+                                    hpo=HPOConfig(n_trials=1, search_space={}))
+
+        with pytest.raises(ValueError, match=message):
+            BenchmarkRunner(config)
+
+        mock_from_pretrained.assert_not_called()
+
     def test_run_calls_baseline_only(self, mock_from_pretrained):
         config = BenchmarkingConfig(model_name_or_path='test',
                                     run_baseline=True,
@@ -38,7 +55,7 @@ class TestBenchmarkRunner:
         config = BenchmarkingConfig(model_name_or_path='test',
                                     run_baseline=False,
                                     evaluation=EvaluationConfig(tasks=['task']),
-                                    operator_to_tune='Op',
+                                    operator_to_tune='ProbabilityThreshold',
                                     hpo=HPOConfig(n_trials=1, search_space={}))
 
         runner = BenchmarkRunner(config)
@@ -53,7 +70,7 @@ class TestBenchmarkRunner:
         config = BenchmarkingConfig(model_name_or_path='test',
                                     run_baseline=True,
                                     evaluation=EvaluationConfig(tasks=['task']),
-                                    operator_to_tune='Op',
+                                    operator_to_tune='ProbabilityThreshold',
                                     hpo=HPOConfig(n_trials=1, search_space={}))
 
         runner = BenchmarkRunner(config)
@@ -105,7 +122,7 @@ class TestBenchmarkRunner:
                                     evaluation=EvaluationConfig(
                                         tasks=['task'],
                                         output_dir=str(tmp_path)),
-                                    operator_to_tune='TestOp',
+                                    operator_to_tune='ProbabilityThreshold',
                                     hpo=hpo_config)
 
         mock_study = MagicMock()
@@ -124,7 +141,7 @@ class TestBenchmarkRunner:
                 eval_config=config.evaluation,
                 gen_config=config.generation,
                 generator=runner.generator,
-                operator_name='TestOp',
+                operator_name='ProbabilityThreshold',
                 run_settings={
                     'model': 'test',
                     'model_kwargs': {},
@@ -138,7 +155,7 @@ class TestBenchmarkRunner:
                 'best_params': {
                     'p': 1
                 },
-                'operator': 'TestOp'
+                'operator': 'ProbabilityThreshold'
             }
             mock_save.assert_called_once_with(expected_results,
                                               tmp_path / 'hpo_results.json')
@@ -220,7 +237,7 @@ class TestBenchmarkRunner:
                                                     mock_from_pretrained):
         config = BenchmarkingConfig(model_name_or_path='test',
                                     evaluation=EvaluationConfig(tasks=['task']),
-                                    operator_to_tune='Op',
+                                    operator_to_tune='ProbabilityThreshold',
                                     hpo=None)
 
         runner = BenchmarkRunner(config)

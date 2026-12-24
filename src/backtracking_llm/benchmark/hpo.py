@@ -8,7 +8,7 @@ import optuna
 from optuna.study import Study
 from optuna.trial import Trial
 
-from backtracking_llm.benchmark import resolution, tasks
+from backtracking_llm.benchmark import resolution
 from backtracking_llm.benchmark.config import (EvaluationConfig,
                                                GenerationConfig, HPOConfig)
 from backtracking_llm.benchmark.evaluator import Evaluator
@@ -35,14 +35,8 @@ class HyperparameterOptimizer:
             run_settings: The settings to save with the responses of each trial.
 
         Raises:
-            ValueError: If the `operator_name` is not a valid decision Operator,
-                or if lm-eval cannot score the first task.
+            ValueError: If the `operator_name` is not a valid decision Operator.
         """
-        primary_task = str(eval_config.tasks[0])
-        if primary_task in tasks.EXPORTED_TASKS:
-            raise ValueError(f"Cannot tune on '{primary_task}', because only "
-                             'its official tool can score it.')
-
         self._hpo_config = hpo_config
         self._eval_config = eval_config
         self._gen_config = gen_config

@@ -63,6 +63,15 @@ class TestEvaluationConfig:
                                     enable_thinking=True,
                                     **settings)
 
+    @pytest.mark.parametrize('enable_thinking', [None, False])
+    def test_think_end_token_without_thinking_raises_error(
+            self, enable_thinking):
+        with pytest.raises(ValueError, match='`think_end_token` requires'):
+            config.EvaluationConfig(tasks=['task1'],
+                                    apply_chat_template=True,
+                                    enable_thinking=enable_thinking,
+                                    think_end_token='</think>')
+
     def test_missing_tasks_raises_error(self):
         with pytest.raises(TypeError, match='tasks'):
             config.EvaluationConfig()

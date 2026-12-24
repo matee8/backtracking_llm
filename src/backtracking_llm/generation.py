@@ -99,14 +99,17 @@ class GenerationSession:
         Raises:
             ValueError: If `backtrack_every_n` or `max_backtracks_per_position`
                 is not a positive integer, if `temperature` is negative, if
-                `top_p` is not in the range (0, 1], or if `think_end_token` is
-                not a single token.
+                `top_k` is less than 1, if `top_p` is not in the range (0, 1],
+                or if `think_end_token` is not a single token.
         """
         if backtrack_every_n < 1:
             raise ValueError('`backtrack_every_n` must be a positive integer')
 
         if temperature < 0:
             raise ValueError('`temperature` must be non-negative')
+
+        if top_k < 1:
+            raise ValueError('`top_k` must be a positive integer')
 
         if not 0.0 < top_p <= 1.0:
             raise ValueError(
@@ -538,8 +541,8 @@ class Generator:
         Raises:
             ValueError: If `backtrack_every_n` or `max_backtracks_per_position`
                 is not a positive integer, if `temperature` is negative, if
-                `top_p` is not in the range (0, 1], or if `think_end_token` is
-                not a single token.
+                `top_k` is less than 1, if `top_p` is not in the range (0, 1],
+                or if `think_end_token` is not a single token.
         """
         session = GenerationSession(
             model=self.model,

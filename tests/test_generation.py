@@ -714,6 +714,14 @@ def test_top_p_keeps_zero_temperature_greedy(tiny_model, mock_tokenizer):
     assert outputs[0] == outputs[1]
 
 
+@pytest.mark.parametrize('top_k', [-1, 0])
+def test_generate_raises_for_invalid_top_k(mock_model, mock_tokenizer, top_k):
+    generator = Generator(mock_model, mock_tokenizer)
+
+    with pytest.raises(ValueError, match='`top_k` must be'):
+        generator.generate('prompt', top_k=top_k)
+
+
 @pytest.mark.parametrize('top_p', [-0.1, 0.0, 1.1, float('nan')])
 def test_generate_raises_for_invalid_top_p(mock_model, mock_tokenizer, top_p):
     generator = Generator(mock_model, mock_tokenizer)

@@ -5,25 +5,29 @@ from typing import Any, Sequence
 import numpy as np
 from torch import Tensor
 
+OBSERVATION_SIZE = 5
 
-def compute_observation(probabilities: Tensor, step_count: int,
+
+def compute_observation(probabilities: Tensor, position: int, step_count: int,
                         max_seq_length: int,
                         history: Sequence[Any]) -> np.ndarray:
     """Computes the observation vector from generation state.
 
     Args:
         probabilities: The probability tensor for the current step.
+        position: The position of the chosen token in `probabilities`.
         step_count: The number of new tokens generated so far.
         max_seq_length: The maximum allowed sequence length (for normalization).
-        history: A sequence of recent tokens (ids or strings) to check for
-            repetition.
+        history: A sequence of recently generated tokens (ids or strings) to
+            check for repetition.
 
     Returns:
-        A numpy array of shape (4,) containing:
+        A numpy array of shape (OBSERVATION_SIZE,) containing:
         - normalized_position
         - top1_probability
         - entropy
         - repetition_penalty
+        - chosen_probability
     """
     if probabilities.ndim == 0:
         probabilities = probabilities.unsqueeze(0)
@@ -53,6 +57,7 @@ def compute_observation(probabilities: Tensor, step_count: int,
             min(top1_prob, 1.0),
             min(distribution_entropy, 1.0),
             min(repetition_penalty, 1.0),
+            min(probabilities[position].item(), 1.0),
         ],
         dtype=np.float32,
     )

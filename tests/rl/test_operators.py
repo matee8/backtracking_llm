@@ -21,18 +21,18 @@ from backtracking_llm.rl.operators import RlPolicyOperator
 
 class DummyBacktrackEnv(Env):
 
-    def __init__(self, max_backtrack: int = 5):
+    def __init__(self, max_backtrack: int = 5, observation_size: int = 5):
         super().__init__()
         self.observation_space = Box(low=0.0,
                                      high=1.0,
-                                     shape=(4,),
+                                     shape=(observation_size,),
                                      dtype=np.float32)
         self.action_space = Discrete(max_backtrack + 1)
         self.step_count = 0
 
     def reset(self, **kwargs):
         self.step_count = 0
-        return np.array([0.0, 0.0, 0.0, 0.0], dtype=np.float32), {}
+        return np.zeros(self.observation_space.shape, dtype=np.float32), {}
 
     def step(self, action):
         self.step_count += 1
@@ -42,6 +42,7 @@ class DummyBacktrackEnv(Env):
                 0.5,
                 0.3,
                 0.0,
+                0.5,
             ],
             dtype=np.float32,
         )
@@ -67,6 +68,15 @@ def test_rl_policy_operator_initialization():
 
         with pytest.raises(FileNotFoundError):
             RlPolicyOperator(Path(tmpdir) / 'nonexistent.zip')
+
+
+def test_raises_for_policy_trained_on_other_observations(tmp_path):
+    policy_path = tmp_path / 'policy.zip'
+    PPO('MlpPolicy', DummyBacktrackEnv(observation_size=4),
+        n_steps=16).save(policy_path)
+
+    with pytest.raises(ValueError, match='Train it again'):
+        RlPolicyOperator(policy_path)
 
 
 def test_rl_policy_operator_call():

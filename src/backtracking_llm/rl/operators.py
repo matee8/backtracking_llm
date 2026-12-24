@@ -41,7 +41,8 @@ class RlPolicyOperator:
 
         Raises:
             FileNotFoundError: If the policy file does not exist.
-            ValueError: If the policy has invalid action space.
+            ValueError: If the policy has invalid action space, or was trained
+                on other observations.
         """
         if isinstance(policy_path, str):
             policy_path = Path(policy_path)
@@ -50,6 +51,12 @@ class RlPolicyOperator:
             raise FileNotFoundError(f'Policy file not found at {policy_path}')
 
         self.model = PPO.load(policy_path)
+
+        if self.model.observation_space.shape != (features.OBSERVATION_SIZE,):
+            raise ValueError(
+                f"The policy '{policy_path}' was trained on observations of "
+                f'shape {self.model.observation_space.shape}, but this version '
+                f'uses ({features.OBSERVATION_SIZE},). Train it again.')
 
         action_space = self.model.action_space
         if not hasattr(action_space, 'n'):
@@ -96,6 +103,7 @@ class RlPolicyOperator:
 
         observation = features.compute_observation(
             probabilities=probabilities,
+            position=position,
             step_count=len(self._tokens),
             max_seq_length=self.max_seq_length,
             history=self._tokens[-5:])

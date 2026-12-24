@@ -29,7 +29,7 @@ class BacktrackingEnv(Env):
         session_factory: Callable that creates new GenerationSession instances
         judge: Judge that scores final generations
         config: Environment hyperparameters
-        observation_space: Box of shape (4,) with normalized state features
+        observation_space: Box of shape (5,) with normalized state features
         action_space: Discrete(max_backtrack + 1)
     """
 
@@ -57,13 +57,13 @@ class BacktrackingEnv(Env):
         self.config = config
 
         self.session: Optional[GenerationSession] = None
-        self._last_step_result: Optional[Any] = None
+        self._step_count = 0
 
         self.action_space = spaces.Discrete(config.max_backtrack + 1)
 
         self.observation_space = spaces.Box(low=0.0,
                                             high=1.0,
-                                            shape=(4,),
+                                            shape=(features.OBSERVATION_SIZE,),
                                             dtype=np.float32)
 
         logger.info(
@@ -90,12 +90,13 @@ class BacktrackingEnv(Env):
 
         if self.session is not None:
             del self.session
-            self._last_step_result = None
             torch.cuda.empty_cache()
 
         self.session = self.session_factory()
 
-        observation = np.array([0.0, 0.0, 0.0, 0.0], dtype=np.float32)
+        self._step_count = 0
+
+        observation = np.zeros(features.OBSERVATION_SIZE, dtype=np.float32)
 
         logger.debug('Environment reset complete')
         return observation, {}
@@ -112,7 +113,8 @@ class BacktrackingEnv(Env):
         Returns:
             observation: Next state features
             reward: 0.0 until episode end, then judge score
-            terminated: Whether generation finished (EOS, max tokens, etc.)
+            terminated: Whether generation finished (EOS, max tokens, etc.) or
+                the episode took twice `max_seq_length` steps
             truncated: Whether episode exceeded max_seq_length
             info: Empty dict for future metadata
         """
@@ -124,17 +126,22 @@ class BacktrackingEnv(Env):
             self.session.backtrack(action)
 
         step_result = self.session.step()
-        self._last_step_result = step_result
+        self._step_count += 1
 
-        history_tokens = self.session.token_ids[0, -5:].tolist()
+        generated_tokens = self.session.token_ids[0,
+                                                  self.session.prompt_length:]
         observation = features.compute_observation(
             probabilities=step_result.probabilities,
+            position=step_result.position,
             step_count=self.session.generated_token_count,
             max_seq_length=self.config.max_seq_length,
-            history=history_tokens)
+            history=generated_tokens[-5:].tolist())
         reward = self.shaper(action, observation)
 
-        terminated = self.session.done
+        # Truncated episodes earn the expected future reward on top of the final
+        # score, which would reward a policy for backtracking until the limit.
+        out_of_steps = self._step_count >= 2 * self.config.max_seq_length
+        terminated = self.session.done or out_of_steps
         truncated = (self.session.generated_token_count
                      >= self.config.max_seq_length)
 

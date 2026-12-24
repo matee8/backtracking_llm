@@ -929,3 +929,18 @@ def test_prompt_gets_only_one_bos_token(mock_model, mock_tokenizer, bos_token,
 
     mock_tokenizer.assert_called_once_with(
         prompt, add_special_tokens=adds_special_tokens, return_tensors='pt')
+
+
+def test_step_result_contains_position_of_generated_token(
+        mock_model, mock_tokenizer):
+    mock_tokenizer.eos_token_id = None
+    logits = torch.tensor([0.1, 0.4, 0.2, 0.3]).log()
+    mock_model.return_value.logits = logits.view(1, 1, -1)
+    session = GenerationSession(mock_model, mock_tokenizer, 'prompt', seed=0)
+    by_probability = [1, 3, 2, 0]
+
+    results = [session.step() for _ in range(30)]
+
+    assert {result.token_id for result in results} == {0, 1, 2, 3}
+    for result in results:
+        assert by_probability[result.position] == result.token_id

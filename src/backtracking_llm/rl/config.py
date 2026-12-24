@@ -48,7 +48,9 @@ class EnvConfig:
 
     Attributes:
         max_backtrack: Maximum tokens that can be removed in one action.
-        max_seq_length: Maximum sequence length before truncation.
+        max_seq_length: Maximum number of tokens in a generation. An episode
+            also ends after twice as many steps, because backtracking could
+            otherwise make it many times longer.
         judge_prompt_template: Optional custom prompt template for judge.
     """
 

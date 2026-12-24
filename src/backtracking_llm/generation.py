@@ -26,10 +26,12 @@ class StepResult:
         token_id: The generated token ID.
         backtrack_count: Number of tokens to backtrack if requested.
         probabilities: The probabilities of the top-k tokens, highest first.
+        position: The position of the generated token in `probabilities`.
     """
     token_id: int
     backtrack_count: int
     probabilities: Tensor
+    position: int
 
 
 class GenerationSession:
@@ -326,8 +328,8 @@ class GenerationSession:
         if self.temperature > 0:
             next_token_logits = next_token_logits / self.temperature
 
-        position = self._input_ids.shape[1]
-        banned = sorted(self._banned_token_ids.get(position, ()))
+        banned = sorted(self._banned_token_ids.get(self._input_ids.shape[1],
+                                                   ()))
         if banned:
             next_token_logits = next_token_logits.index_fill(
                 -1, torch.tensor(banned, device=next_token_logits.device),
@@ -345,15 +347,16 @@ class GenerationSession:
                                              generator=self._random_state)
         else:
             chosen_index = top_k_probs.argmax(dim=-1, keepdim=True)
-        next_token_id = top_k_indices[0, chosen_index].item()
+        position = int(chosen_index.item())
+        next_token_id = top_k_indices[0, position].item()
         logger.debug('Sampled token ID: %d', next_token_id)
 
         backtrack_count = 0
         if self.operator is not None:
             token_str = self.tokenizer.decode(next_token_id)
             requested_count = self.operator(top_k_logits.squeeze(0),
-                                            top_k_probs.squeeze(0),
-                                            int(chosen_index.item()), token_str)
+                                            top_k_probs.squeeze(0), position,
+                                            token_str)
             if (self._generated_token_count + 1) % self.backtrack_every_n == 0:
                 backtrack_count = requested_count
             if backtrack_count > 0:
@@ -377,6 +380,7 @@ class GenerationSession:
 
         return StepResult(token_id=int(next_token_id),
                           probabilities=top_k_probs.squeeze(0),
+                          position=position,
                           backtrack_count=backtrack_count)
 
     def _filter_top_p(self, probabilities: Tensor) -> Tensor:

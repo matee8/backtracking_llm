@@ -4,11 +4,13 @@ import pytest
 import numpy as np
 import torch
 from unittest.mock import MagicMock
+from transformers import LlamaConfig, LlamaForCausalLM
 
 from backtracking_llm.generation import GenerationSession
 from backtracking_llm.rl.env import BacktrackingEnv
 from backtracking_llm.rl.rewards import RewardShaper
 from backtracking_llm.rl.judges import MockJudge
+from backtracking_llm.rl.operators import RlPolicyOperator
 from backtracking_llm.rl.config import EnvConfig, ShapingConfig
 
 # pylint: disable=protected-access
@@ -16,6 +18,7 @@ from backtracking_llm.rl.config import EnvConfig, ShapingConfig
 # pylint: disable=missing-function-docstring
 # pylint: disable=redefined-outer-name
 # pylint: disable=unused-argument
+# pylint: disable=unexpected-keyword-arg
 
 
 @pytest.fixture
@@ -76,13 +79,13 @@ def test_env_initialization(mock_session_factory, mock_judge, mock_shaper,
     env = BacktrackingEnv(mock_session_factory, mock_judge, mock_shaper,
                           env_config)
     assert env.action_space.n == 4
-    assert env.observation_space.shape == (4,)
+    assert env.observation_space.shape == (5,)
 
 
 def test_env_reset(env):
     obs, info = env.reset()
     assert isinstance(obs, np.ndarray)
-    assert obs.shape == (4,)
+    assert obs.shape == (5,)
     assert isinstance(info, dict)
 
 
@@ -92,7 +95,7 @@ def test_env_step_no_action(env):
     obs, _, terminated, truncated, info = env.step(0)
 
     assert isinstance(obs, np.ndarray)
-    assert obs.shape == (4,)
+    assert obs.shape == (5,)
     assert isinstance(terminated, bool)
     assert isinstance(truncated, bool)
     assert isinstance(info, dict)
@@ -105,7 +108,7 @@ def test_env_step_with_backtrack(env):
 
     obs, _, _, _, _ = env.step(1)
 
-    assert obs.shape == (4,)
+    assert obs.shape == (5,)
 
 
 def test_env_episode_termination(env):
@@ -167,3 +170,79 @@ def test_env_final_reward_is_sum_of_shaper_and_judge(mock_session_factory,
     _, reward, _, _, _ = env.step(0)
     assert reward == pytest.approx(0.1 + 3.5)
     mock_judge.score.assert_called_once_with('test')
+
+
+@pytest.fixture
+def make_session():
+    """Creates sessions of a tiny model that only stop at the token limit."""
+    torch.manual_seed(0)
+    model = LlamaForCausalLM(
+        LlamaConfig(vocab_size=32,
+                    hidden_size=8,
+                    intermediate_size=8,
+                    num_hidden_layers=1,
+                    num_attention_heads=1,
+                    initializer_range=0.5,
+                    bos_token_id=None,
+                    eos_token_id=None)).eval()
+    tokenizer = MagicMock()
+    tokenizer.bos_token = None
+    tokenizer.eos_token_id = None
+    tokenizer.return_value.input_ids = torch.tensor([[1, 1, 1]])
+    tokenizer.return_value.to.return_value = tokenizer.return_value
+    tokenizer.decode.side_effect = lambda ids, **_: str(ids)
+
+    def factory(**kwargs):
+        return GenerationSession(model,
+                                 tokenizer,
+                                 'prompt',
+                                 max_new_tokens=20,
+                                 seed=0,
+                                 **kwargs)
+
+    return factory
+
+
+@pytest.mark.parametrize('seed', range(5))
+def test_random_policy_finishes_episodes(make_session, mock_shaper, seed):
+    judge = MagicMock()
+    judge.score.return_value = 3.5
+    env = BacktrackingEnv(make_session, judge, mock_shaper,
+                          EnvConfig(max_backtrack=5, max_seq_length=20))
+    env.action_space.seed(seed)
+
+    for _ in range(2):
+        env.reset()
+        rewards = []
+        terminated = False
+        while not terminated:
+            _, reward, terminated, truncated, _ = env.step(
+                env.action_space.sample())
+            assert not truncated
+            rewards.append(reward)
+            assert len(rewards) <= 40
+
+        assert rewards == [0.1] * (len(rewards) - 1) + [0.1 + 3.5]
+
+
+def test_operator_sees_same_observations_as_in_training(monkeypatch,
+                                                        make_session,
+                                                        mock_judge, tmp_path):
+    env = BacktrackingEnv(make_session, mock_judge,
+                          RewardShaper(ShapingConfig()),
+                          EnvConfig(max_seq_length=20))
+    env.reset()
+    expected = [env.step(0)[0] for _ in range(20)]
+
+    policy = MagicMock()
+    policy.observation_space = env.observation_space
+    policy.action_space = env.action_space
+    policy.predict.return_value = (0, None)
+    monkeypatch.setattr('backtracking_llm.rl.operators.PPO.load',
+                        lambda _: policy)
+    session = make_session(operator=RlPolicyOperator(tmp_path, 20))
+    while not session.done:
+        session.step()
+
+    observations = [call.args[0] for call in policy.predict.call_args_list]
+    np.testing.assert_array_equal(observations, expected)

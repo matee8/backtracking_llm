@@ -90,23 +90,33 @@ class TestEnvConfig:
 
     def test_zero_max_backtrack_raises(self):
         with pytest.raises(ValueError,
-                           match='`max_backtrack` must be non-negative'):
+                           match='`max_backtrack` must be positive'):
             EnvConfig(max_backtrack=0)
 
     def test_negative_max_backtrack_raises(self):
         with pytest.raises(ValueError,
-                           match='`max_backtrack` must be non-negative'):
+                           match='`max_backtrack` must be positive'):
             EnvConfig(max_backtrack=-5)
 
     def test_zero_max_seq_length_raises(self):
         with pytest.raises(ValueError,
-                           match='`max_seq_length` must be non-negative'):
+                           match='`max_seq_length` must be positive'):
             EnvConfig(max_seq_length=0)
 
     def test_negative_max_seq_length_raises(self):
         with pytest.raises(ValueError,
-                           match='`max_seq_length` must be non-negative'):
+                           match='`max_seq_length` must be positive'):
             EnvConfig(max_seq_length=-1)
+
+    @pytest.mark.parametrize('setting, value', [('temperature', -0.1),
+                                                ('top_k', 0), ('top_p', 0.0),
+                                                ('top_p', 1.1)])
+    def test_invalid_sampling_setting_raises(self, setting, value):
+        with pytest.raises(ValueError, match=f'`{setting}` must be'):
+            EnvConfig(**{setting: value})
+
+    def test_greedy_sampling_is_valid(self):
+        assert EnvConfig(temperature=0.0).temperature == 0.0
 
     def test_empty_prompt_template_becomes_none(self):
         config = EnvConfig(judge_prompt_template='')
@@ -328,7 +338,7 @@ class TestRLConfig:
 
     def test_nested_dict_invalid_raises(self):
         with pytest.raises(ValueError,
-                           match='`max_backtrack` must be non-negative'):
+                           match='`max_backtrack` must be positive'):
             RLConfig(
                 model_name_or_path='gpt2',
                 judge={'model': 'gpt-4'},  # type: ignore

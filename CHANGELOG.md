@@ -95,6 +95,7 @@ wrong answers.
 -   RL training crashed with `device: auto`, and stopped at random during the
     environment check.
 -   The settings `judge_prompt_template` and `max_retries` had no effect.
+-   `--shuffle-prompts` ignored the training seed.
 -   The LLM judge read "Based on 3 criteria: 8/10" as a score of 3.
 
 ## [0.3.1] - 2025-12-01

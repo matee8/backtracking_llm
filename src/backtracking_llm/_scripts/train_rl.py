@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import random
 import sys
 from pathlib import Path
 
@@ -74,6 +75,8 @@ def main() -> None:
         logging.info('Loading configuration from: %s', args.config)
         config = _load_config(args.config)
 
+        # The prompts are shuffled when they are loaded.
+        random.seed(config.training.seed)
         logging.info('Loading prompts from: %s', args.prompts)
         prompt_provider = TextFilePromptProvider(args.prompts,
                                                  shuffle=args.shuffle_prompts)

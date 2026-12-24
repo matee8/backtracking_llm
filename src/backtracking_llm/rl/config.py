@@ -75,9 +75,15 @@ class EnvConfig:
     def __post_init__(self):
         """Validate environment configuration."""
         if self.max_backtrack < 1:
-            raise ValueError('`max_backtrack` must be non-negative')
+            raise ValueError('`max_backtrack` must be positive')
         if self.max_seq_length < 1:
-            raise ValueError('`max_seq_length` must be non-negative')
+            raise ValueError('`max_seq_length` must be positive')
+        if self.temperature < 0:
+            raise ValueError('`temperature` must be non-negative')
+        if self.top_k < 1:
+            raise ValueError('`top_k` must be positive')
+        if not 0 < self.top_p <= 1:
+            raise ValueError('`top_p` must be greater than 0 and at most 1')
 
         if self.judge_prompt_template is not None:
             self.judge_prompt_template = str(self.judge_prompt_template).strip()

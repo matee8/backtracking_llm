@@ -9,10 +9,11 @@ from argparse import ArgumentParser, ArgumentDefaultsHelpFormatter
 from typing import Dict, Type
 
 from backtracking_llm.chat import ChatPipeline, ConversationHistory
-from backtracking_llm.decision import (EntropyThreshold, LogitThreshold,
-                                       NGramOverlap, Operator, ProbabilityDrop,
-                                       ProbabilityMargin, ProbabilityThreshold,
-                                       ProbabilityTrend, Repetition)
+from backtracking_llm.decision import (CycleRepetition, EntropyThreshold,
+                                       LogitThreshold, NGramOverlap, Operator,
+                                       ProbabilityDrop, ProbabilityMargin,
+                                       ProbabilityThreshold, ProbabilityTrend,
+                                       Repetition, WindowedSurprisal)
 from backtracking_llm.generation import Generator
 from backtracking_llm._scripts.ui import Spinner
 
@@ -27,6 +28,8 @@ OPERATOR_FACTORIES: Dict[str, Type[Operator]] = {
     'repetition': Repetition,
     'ngram_overlap': NGramOverlap,
     'logit_threshold': LogitThreshold,
+    'cycle_repetition': CycleRepetition,
+    'windowed_surprisal': WindowedSurprisal,
 }
 
 
@@ -73,6 +76,13 @@ def main() -> None:
         help=
         ('controls the sampling strategy by limiting the next token prediction'
          'pool'))
+    parser.add_argument(
+        '--top-p',
+        type=float,
+        default=1.0,
+        help=(
+            'samples only from the most likely tokens whose probabilities add '
+            'up to this value'))
     parser.add_argument('-v',
                         '--verbose',
                         action='count',
@@ -103,6 +113,7 @@ def main() -> None:
         'max_new_tokens': args.max_new_tokens,
         'temperature': args.temperature,
         'top_k': args.top_k,
+        'top_p': args.top_p,
     }
 
     print('Model loaded. Starting interactive chat session.')

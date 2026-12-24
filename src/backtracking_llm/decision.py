@@ -9,6 +9,7 @@ model's output at a given step and return an integer value.
 
 import itertools
 import logging
+import math
 from typing import (List, Optional, Protocol, runtime_checkable, Set, Tuple,
                     TypeVar)
 
@@ -717,3 +718,199 @@ class LogitThreshold:
     def __hash__(self) -> int:
         """Computes a hash based on the operator's configuration."""
         return hash((self.min_logit, self.backtrack_count))
+
+
+class CycleRepetition:
+    """An operator that backtracks when the generation is stuck in a loop.
+
+    A loop is a sequence of tokens, the cycle, that repeats without a gap. The
+    first cycle is kept and everything after it is removed.
+
+    Attributes:
+        max_repetitions: The number of times a cycle may be repeated.
+        min_loop_length: The number of tokens from which a loop is long enough
+            to trigger backtracking.
+        max_cycle_length: The length of the longest cycle to look for.
+        _tokens: Internal state to store every token.
+    """
+
+    def __init__(self,
+                 max_repetitions: int = 3,
+                 min_loop_length: int = 32,
+                 max_cycle_length: int = 256) -> None:
+        """Initializes the CycleRepetition operator.
+
+        Args:
+            max_repetitions: The number of times a cycle may be repeated after
+                it first occurs. Must be a positive integer.
+            min_loop_length: The minimum number of tokens in a loop, including
+                the first cycle. It keeps short repeats that are common in math
+                and code, such as the zeros of a large number. Must be a
+                positive integer.
+            max_cycle_length: The length of the longest cycle to look for. Must
+                be a positive integer.
+
+        Raises:
+            ValueError: If an argument is not positive.
+        """
+        if max_repetitions < 1:
+            raise ValueError('`max_repetitions` must be positive')
+
+        if min_loop_length < 1:
+            raise ValueError('`min_loop_length` must be positive')
+
+        if max_cycle_length < 1:
+            raise ValueError('`max_cycle_length` must be positive')
+
+        self.max_repetitions = max_repetitions
+        self.min_loop_length = min_loop_length
+        self.max_cycle_length = max_cycle_length
+        self._tokens: List[str] = []
+
+    def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
+                 token: str) -> int:
+        """Implements the Operator protocol by checking if the latest tokens
+        repeat the tokens before them.
+        """
+        self._tokens.append(token)
+
+        for cycle_length in range(1, self.max_cycle_length + 1):
+            min_repeated = max(self.max_repetitions * cycle_length,
+                               self.min_loop_length - cycle_length)
+            if self._repeats(cycle_length, min_repeated):
+                return self._count_repeated(cycle_length)
+
+        return 0
+
+    def backtrack(self, n_tokens: int) -> None:
+        """Remove the last n tokens from the history."""
+        _remove_last(self._tokens, n_tokens)
+
+    def reset(self) -> None:
+        """Forget all tokens."""
+        self._tokens.clear()
+
+    def __repr__(self) -> str:
+        """Returns an executable representation of the operator."""
+        return (f'CycleRepetition(max_repetitions={self.max_repetitions!r}, '
+                f'min_loop_length={self.min_loop_length!r}, '
+                f'max_cycle_length={self.max_cycle_length!r})')
+
+    def __eq__(self, other: object, /) -> bool:
+        """Checks if two CycleRepetition operators are equal."""
+        if not isinstance(other, CycleRepetition):
+            return NotImplemented
+        return ((self.max_repetitions, self.min_loop_length,
+                 self.max_cycle_length) == (other.max_repetitions,
+                                            other.min_loop_length,
+                                            other.max_cycle_length))
+
+    def __hash__(self) -> int:
+        """Computes a hash based on the operator's configuration."""
+        return hash(
+            (self.max_repetitions, self.min_loop_length, self.max_cycle_length))
+
+    def _repeats(self, cycle_length: int, n_tokens: int) -> bool:
+        """Checks if each of the last n tokens equals the one a cycle before."""
+        tokens = self._tokens
+        if len(tokens) < cycle_length + n_tokens:
+            return False
+        return (tokens[-1] == tokens[-1 - cycle_length] and tokens[-n_tokens:]
+                == tokens[-n_tokens - cycle_length:-cycle_length])
+
+    def _count_repeated(self, cycle_length: int) -> int:
+        """Counts the latest tokens that equal the one a cycle before."""
+        pairs = zip(reversed(self._tokens),
+                    reversed(self._tokens[:-cycle_length]))
+        return sum(1 for _ in itertools.takewhile(
+            lambda pair: pair[0] == pair[1], pairs))
+
+
+class WindowedSurprisal:
+    """An operator that backtracks when a span of tokens is unlikely.
+
+    The surprisal of a token is the negative natural logarithm of its
+    probability. When its average over the latest tokens is too high, they are
+    removed from the first token on that is itself above the limit.
+
+    Attributes:
+        max_surprisal: The highest average surprisal that is allowed.
+        window_size: The number of latest tokens to average.
+        _history: Internal state to store the surprisal of every token.
+    """
+
+    def __init__(self,
+                 max_surprisal: float = 2.0,
+                 window_size: int = 8) -> None:
+        """Initializes the WindowedSurprisal operator.
+
+        Args:
+            max_surprisal: The highest average surprisal that is allowed. E.g.,
+                2.0 is the surprisal of a token with a probability of 13.5%.
+                Must be a positive number.
+            window_size: The number of latest tokens to average. Must be a
+                positive integer.
+
+        Raises:
+            ValueError: If `max_surprisal` or `window_size` is not positive.
+        """
+        if not 0.0 < max_surprisal < math.inf:
+            raise ValueError('`max_surprisal` must be a positive number')
+
+        if window_size < 1:
+            raise ValueError('`window_size` must be positive')
+
+        self.max_surprisal = max_surprisal
+        self.window_size = window_size
+        self._history: List[Optional[float]] = []
+
+    def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
+                 token: str) -> int:
+        """Implements the Operator protocol by checking whether the average
+        surprisal of the latest tokens is above the pre-configured limit.
+        """
+        if not 0 <= position < probabilities.shape[0]:
+            logger.warning(
+                'Chosen token position %d is out of bounds for '
+                'probability tensor of size %d.', position,
+                probabilities.shape[0])
+            self._history.append(None)
+            return 0
+
+        probability = probabilities[position].item()
+        self._history.append(-math.log(probability) if probability >
+                             0.0 else math.inf)
+
+        window = [s for s in self._history[-self.window_size:] if s is not None]
+        if len(window) < self.window_size:
+            return 0
+
+        if sum(window) / len(window) <= self.max_surprisal:
+            return 0
+
+        first = next(i for i, s in enumerate(window) if s > self.max_surprisal)
+        return len(window) - first
+
+    def backtrack(self, n_tokens: int) -> None:
+        """Remove the surprisal of the last n tokens from the history."""
+        _remove_last(self._history, n_tokens)
+
+    def reset(self) -> None:
+        """Forget the surprisal of all tokens."""
+        self._history.clear()
+
+    def __repr__(self) -> str:
+        """Returns an executable representation of the operator."""
+        return (f'WindowedSurprisal(max_surprisal={self.max_surprisal!r}, '
+                f'window_size={self.window_size!r})')
+
+    def __eq__(self, other: object, /) -> bool:
+        """Checks if two WindowedSurprisal operators are equal."""
+        if not isinstance(other, WindowedSurprisal):
+            return NotImplemented
+        return ((self.max_surprisal, self.window_size) == (other.max_surprisal,
+                                                           other.window_size))
+
+    def __hash__(self) -> int:
+        """Computes a hash based on the operator's configuration."""
+        return hash((self.max_surprisal, self.window_size))

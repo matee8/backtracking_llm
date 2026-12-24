@@ -10,10 +10,11 @@ from transformers import (LlamaConfig, LlamaForCausalLM, PreTrainedModel,
                           TopPLogitsWarper)
 
 from backtracking_llm.generation import Generator, GenerationSession
-from backtracking_llm.decision import (EntropyThreshold, LogitThreshold,
-                                       NGramOverlap, Operator, ProbabilityDrop,
-                                       ProbabilityMargin, ProbabilityThreshold,
-                                       ProbabilityTrend, Repetition)
+from backtracking_llm.decision import (CycleRepetition, EntropyThreshold,
+                                       LogitThreshold, NGramOverlap, Operator,
+                                       ProbabilityDrop, ProbabilityMargin,
+                                       ProbabilityThreshold, ProbabilityTrend,
+                                       Repetition, WindowedSurprisal)
 
 # pylint: disable=redefined-outer-name
 # pylint: disable=protected-access
@@ -583,6 +584,8 @@ def test_generation_session_raises_for_invalid_backtrack_limit(
     LogitThreshold(1e9, backtrack_count=3),
     Repetition(1),
     NGramOverlap(2, backtrack_count=3),
+    CycleRepetition(1, min_loop_length=1),
+    WindowedSurprisal(0.01, window_size=3),
 ],
                          ids=lambda operator: type(operator).__name__)
 def test_generate_terminates_with_aggressive_operator(tiny_model,

@@ -4,11 +4,12 @@ import pytest
 import torch
 from torch import Tensor
 
-from backtracking_llm.decision import (Operator, EntropyThreshold,
-                                       LogitThreshold, NGramOverlap, Never,
-                                       ProbabilityDrop, ProbabilityMargin,
-                                       ProbabilityThreshold, ProbabilityTrend,
-                                       Repetition)
+from backtracking_llm.decision import (CycleRepetition, Operator,
+                                       EntropyThreshold, LogitThreshold,
+                                       NGramOverlap, Never, ProbabilityDrop,
+                                       ProbabilityMargin, ProbabilityThreshold,
+                                       ProbabilityTrend, Repetition,
+                                       WindowedSurprisal)
 
 # pylint: disable=redefined-outer-name
 # pylint: disable=missing-class-docstring
@@ -361,6 +362,7 @@ OPERATORS_WITH_OOB_HANDLING = [
     (LogitThreshold),
     (ProbabilityDrop),
     (ProbabilityTrend),
+    (WindowedSurprisal),
 ]
 
 
@@ -430,6 +432,22 @@ OPERATOR_TEST_CASES = [
         'drop_threshold': 0.8,
         'backtrack_count': 2
     }),
+    (CycleRepetition, {
+        'max_repetitions': 3,
+        'min_loop_length': 32,
+        'max_cycle_length': 256
+    }, {
+        'max_repetitions': 2,
+        'min_loop_length': 16,
+        'max_cycle_length': 64
+    }),
+    (WindowedSurprisal, {
+        'max_surprisal': 2.0,
+        'window_size': 8
+    }, {
+        'max_surprisal': 1.5,
+        'window_size': 4
+    }),
 ]
 
 
@@ -497,6 +515,8 @@ STATEFUL_OPERATORS = [
     lambda: ProbabilityTrend(window_size=4, drop_threshold=0.5),
     lambda: Repetition(max_repetitions=2),
     lambda: NGramOverlap(ngram_size=3),
+    lambda: CycleRepetition(max_repetitions=2, min_loop_length=3),
+    lambda: WindowedSurprisal(max_surprisal=0.5, window_size=3),
 ]
 
 
@@ -571,3 +591,106 @@ def test_stateless_operator_backtrack(operator, base_logits, base_probabilities,
 
     assert op.backtrack(2) is None
     assert op.reset() is None
+
+
+def feed_tokens(op, tokens):
+    return feed(op, [(1.0, token) for token in tokens])
+
+
+@pytest.mark.parametrize('cycle', ['a', 'ab', 'abcde', 'aab'])
+def test_cycle_repetition_keeps_only_first_cycle(cycle):
+    op = CycleRepetition(max_repetitions=3, min_loop_length=1)
+
+    results = feed_tokens(op, 'xy' + cycle * 4)
+
+    assert not any(results[:-1])
+    assert results[-1] == len(cycle) * 3
+
+
+def test_cycle_repetition_ignores_loops_shorter_than_minimum():
+    op = CycleRepetition(max_repetitions=3, min_loop_length=8)
+
+    results = feed_tokens(op, '1' + '0' * 8)
+
+    assert results == [0] * 8 + [7]
+
+
+def test_cycle_repetition_ignores_cycles_longer_than_maximum():
+    op = CycleRepetition(max_repetitions=1,
+                         min_loop_length=1,
+                         max_cycle_length=3)
+
+    assert not any(feed_tokens(op, 'abcd' * 3))
+    assert any(feed_tokens(op, 'xyz' * 2))
+
+
+def test_cycle_repetition_ignores_interrupted_loops():
+    op = CycleRepetition(max_repetitions=2, min_loop_length=1)
+
+    assert not any(feed_tokens(op, 'abcabxabcabx'))
+
+
+def test_cycle_repetition_counts_whole_loop_when_request_was_ignored():
+    op = CycleRepetition(max_repetitions=2, min_loop_length=1)
+
+    results = feed_tokens(op, 'ab' * 5)
+
+    assert results == [0, 0, 0, 0, 0, 4, 5, 6, 7, 8]
+
+
+@pytest.mark.parametrize('kwargs', [
+    {
+        'max_repetitions': 0
+    },
+    {
+        'min_loop_length': 0
+    },
+    {
+        'max_cycle_length': 0
+    },
+])
+def test_cycle_repetition_raises_for_invalid_arguments(kwargs):
+    with pytest.raises(ValueError, match=f'`{next(iter(kwargs))}`'):
+        CycleRepetition(**kwargs)
+
+
+@pytest.mark.parametrize('probabilities, expected', [
+    ([0.9, 0.9, 0.9, 0.9], 0),
+    ([0.9, 0.9, 0.1, 0.1], 2),
+    ([0.1, 0.9, 0.1, 0.9], 4),
+    ([0.9, 0.9, 0.9, 0.01], 1),
+    ([0.01, 0.01, 0.01], 0),
+    ([0.01, 0.9, 0.9, 0.9, 0.9], 0),
+    ([0.9, 0.9, 0.9, 0.0], 1),
+])
+def test_windowed_surprisal_removes_from_first_unlikely_token(
+        probabilities, expected):
+    op = WindowedSurprisal(max_surprisal=1.0, window_size=4)
+
+    results = feed(op, [(p, 'x') for p in probabilities])
+
+    assert results[-1] == expected
+
+
+def test_windowed_surprisal_needs_full_window_of_known_tokens():
+    op = WindowedSurprisal(max_surprisal=1.0, window_size=2)
+    feed(op, [(0.1, 'a')])
+    op(torch.zeros(2), torch.tensor([0.5, 0.5]), 99, 'x')
+
+    assert feed(op, [(0.1, 'b'), (0.1, 'c')]) == [0, 2]
+
+
+@pytest.mark.parametrize('kwargs', [
+    {
+        'max_surprisal': 0.0
+    },
+    {
+        'max_surprisal': float('nan')
+    },
+    {
+        'window_size': 0
+    },
+])
+def test_windowed_surprisal_raises_for_invalid_arguments(kwargs):
+    with pytest.raises(ValueError, match=f'`{next(iter(kwargs))}`'):
+        WindowedSurprisal(**kwargs)

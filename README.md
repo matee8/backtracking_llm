@@ -280,6 +280,8 @@ via the `--operator` flag.
 | `Repetition`              | Backtracks on excessive consecutive token repetitions.                       |
 | `NGramOverlap`            | Backtracks when a sequence of N tokens is repeated.                          |
 | `LogitThreshold`          | Backtracks if a chosen token's raw logit value is below a threshold.         |
+| `CycleRepetition`         | Backtracks when the same sequence of tokens keeps repeating in a loop.       |
+| `WindowedSurprisal`       | Backtracks if a whole span of recent tokens is unlikely on average.          |
 | `RlPolicyOperator`        | Uses a trained Stable Baselines 3 policy to decide.                          |
 
 ## Contributing

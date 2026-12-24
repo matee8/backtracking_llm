@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 import torch
 from transformers import (LlamaConfig, LlamaForCausalLM, PreTrainedModel,
-                          PreTrainedTokenizer)
+                          PreTrainedTokenizer, TopPLogitsWarper)
 
 from backtracking_llm.generation import Generator, GenerationSession
 from backtracking_llm.decision import (EntropyThreshold, LogitThreshold,
@@ -630,3 +630,100 @@ def test_operator_sees_every_token_but_acts_on_every_nth(
 
     assert operator.call_count == 6
     assert requests == [0, 0, 1, 0, 0, 1]
+
+
+def sampled_tokens(model, tokenizer, **kwargs):
+    """Samples the first token many times and returns the distinct results."""
+    torch.manual_seed(0)
+    return {
+        GenerationSession(model, tokenizer, prompt='hi',
+                          **kwargs).step().token_id for _ in range(300)
+    }
+
+
+@pytest.mark.parametrize('top_p', [0.01, 0.3, 0.5, 0.7, 0.9, 1.0])
+def test_top_p_samples_same_tokens_as_transformers(mock_model, mock_tokenizer,
+                                                   top_p):
+    probabilities = torch.tensor([0.11, 0.42, 0.06, 0.24, 0.17])
+    logits = probabilities.log()
+    mock_model.return_value.logits = logits.view(1, 1, -1)
+    kept = TopPLogitsWarper(top_p)(None, logits.view(1, -1)).isfinite()
+    expected = set(kept[0].nonzero().flatten().tolist())
+
+    assert sampled_tokens(mock_model, mock_tokenizer, top_p=top_p) == expected
+
+
+def test_top_p_applies_after_top_k(mock_model, mock_tokenizer):
+    probabilities = torch.tensor([0.4, 0.3, 0.2, 0.1])
+    mock_model.return_value.logits = probabilities.log().view(1, 1, -1)
+
+    # Top-k raises the first probability to 0.4 / 0.7, which exceeds 0.5.
+    assert sampled_tokens(mock_model, mock_tokenizer, top_k=2, top_p=0.5) == {0}
+
+
+def test_top_p_applies_after_bans(mock_model, mock_tokenizer):
+    probabilities = torch.tensor([0.9, 0.06, 0.03, 0.01])
+    mock_model.return_value.logits = probabilities.log().view(1, 1, -1)
+    session = GenerationSession(mock_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                top_p=0.5)
+
+    chosen = []
+    for _ in range(4):
+        chosen.append(session.step().token_id)
+        session.backtrack(1)
+
+    assert chosen == [0, 1, 2, 3]
+
+
+def test_top_p_does_not_change_what_operators_see(mock_model, mock_tokenizer):
+    probabilities = torch.tensor([0.9, 0.06, 0.03, 0.01])
+    mock_model.return_value.logits = probabilities.log().view(1, 1, -1)
+    operator = Mock(spec=Operator, return_value=0)
+    session = GenerationSession(mock_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                operator=operator,
+                                top_p=0.5)
+
+    result = session.step()
+
+    torch.testing.assert_close(operator.call_args.args[1], probabilities)
+    torch.testing.assert_close(result.probabilities, probabilities)
+
+
+def test_top_p_keeps_zero_temperature_greedy(tiny_model, mock_tokenizer):
+    mock_tokenizer.eos_token_id = -1
+    sessions = [
+        GenerationSession(tiny_model,
+                          mock_tokenizer,
+                          prompt='hi',
+                          temperature=0.0,
+                          top_p=top_p) for top_p in (0.1, 1.0)
+    ]
+
+    outputs = [[s.step().token_id for _ in range(10)] for s in sessions]
+
+    assert outputs[0] == outputs[1]
+
+
+@pytest.mark.parametrize('top_p', [-0.1, 0.0, 1.1, float('nan')])
+def test_generate_raises_for_invalid_top_p(mock_model, mock_tokenizer, top_p):
+    generator = Generator(mock_model, mock_tokenizer)
+
+    with pytest.raises(ValueError, match='`top_p` must be'):
+        generator.generate('prompt', top_p=top_p)
+
+
+def test_generate_applies_top_p(mock_model, mock_tokenizer):
+    mock_tokenizer.eos_token_id = None
+    probabilities = torch.tensor([0.4, 0.3, 0.2, 0.1])
+    mock_model.return_value.logits = probabilities.log().view(1, 1, -1)
+    torch.manual_seed(0)
+    generator = Generator(mock_model, mock_tokenizer)
+
+    generator.generate('prompt', max_new_tokens=50, top_p=0.3)
+
+    generated_ids = mock_tokenizer.decode.call_args[0][0]
+    assert generated_ids.tolist() == [0] * 50

@@ -10,6 +10,7 @@ from gymnasium import Env, spaces
 from backtracking_llm.generation import GenerationSession
 from backtracking_llm.rl import features
 from backtracking_llm.rl.config import EnvConfig
+from backtracking_llm.rl.data import Example, PromptProvider
 from backtracking_llm.rl.rewards import RewardShaper
 from backtracking_llm.rl.judges import Judge
 
@@ -26,7 +27,8 @@ class BacktrackingEnv(Env):
     - Rewards: Final text quality score from Judge (sparse)
 
     Attributes:
-        session_factory: Callable that creates new GenerationSession instances
+        session_factory: Callable that creates a GenerationSession for a prompt
+        prompt_provider: Provider of the prompt and answer of each episode
         judge: Judge that scores final generations
         config: Environment hyperparameters
         observation_space: Box of shape (5,) with normalized state features
@@ -35,7 +37,8 @@ class BacktrackingEnv(Env):
 
     def __init__(
         self,
-        session_factory: Callable[[], GenerationSession],
+        session_factory: Callable[[str], GenerationSession],
+        prompt_provider: PromptProvider,
         judge: Judge,
         shaper: RewardShaper,
         config: EnvConfig,
@@ -43,8 +46,9 @@ class BacktrackingEnv(Env):
         """Initialize environment.
 
         Args:
-            session_factory: Zero-argument callable returning a fresh session
-            judge: LLM-as-a-judge implementation for scoring
+            session_factory: Callable returning a fresh session for a prompt
+            prompt_provider: Supplies the prompt and answer of each episode
+            judge: Scores the text at the end of each episode
             shaper: The reward shaper for calculating intermediate rewards.
             config: Environment configuration (max_backtrack, max_seq_length,
                 etc.)
@@ -52,11 +56,13 @@ class BacktrackingEnv(Env):
         super().__init__()
 
         self.session_factory = session_factory
+        self.prompt_provider = prompt_provider
         self.judge = judge
         self.shaper = shaper
         self.config = config
 
         self.session: Optional[GenerationSession] = None
+        self._example: Optional[Example] = None
         self._step_count = 0
 
         self.action_space = spaces.Discrete(config.max_backtrack + 1)
@@ -92,8 +98,8 @@ class BacktrackingEnv(Env):
             del self.session
             torch.cuda.empty_cache()
 
-        self.session = self.session_factory()
-
+        self._example = next(self.prompt_provider)
+        self.session = self.session_factory(self._example.prompt)
         self._step_count = 0
 
         observation = np.zeros(features.OBSERVATION_SIZE, dtype=np.float32)
@@ -153,10 +159,11 @@ class BacktrackingEnv(Env):
                 final_score = -1.0
                 logger.info(
                     'Episode end: empty text produced, penalized '
-                    'with score %.2f', reward)
+                    'with score %.2f', final_score)
             else:
-                final_score = float(self.judge.score(generated_text))
-                logger.info('Episode end: scored %.2f', reward)
+                final_score = float(
+                    self.judge.score(self._example, generated_text))
+                logger.info('Episode end: scored %.2f', final_score)
 
         reward += final_score
 

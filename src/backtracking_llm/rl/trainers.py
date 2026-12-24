@@ -11,7 +11,7 @@ from backtracking_llm.rl.config import RLConfig
 from backtracking_llm.rl.data import PromptProvider
 from backtracking_llm.rl.rewards import RewardShaper
 from backtracking_llm.rl.env import BacktrackingEnv
-from backtracking_llm.rl.judges import Judge, OpenAIJudge
+from backtracking_llm.rl.judges import AnswerJudge, Judge, OpenAIJudge
 from backtracking_llm.rl.wrapper import SB3LstmWrapper
 
 logger = logging.getLogger(__name__)
@@ -37,22 +37,24 @@ class RLTrainer:
                                                    **config.model_kwargs)
         self.generator.model.to(config.device)  # type: ignore
         self.generator.model.eval()
-        self.judge: Judge = OpenAIJudge(config.judge)
+        self.judge: Judge = AnswerJudge()
+        if config.judge is not None:
+            self.judge = OpenAIJudge(config.judge,
+                                     config.env.judge_prompt_template)
         self.shaper = RewardShaper(config.shaping)
 
     def train(self, prompt_provider: PromptProvider) -> None:
         """Executes the full RL training pipeline.
 
         Args:
-            prompt_provider: A provider that supplies prompts for each
-                training episode.
+            prompt_provider: A provider that supplies the prompt, and the answer
+                if there is no LLM judge, of each training episode.
         """
         logger.info('Starting RL Training Pipeline for model: %s.',
                     self.config.model_name_or_path)
 
-        def session_factory() -> GenerationSession:
+        def session_factory(prompt: str) -> GenerationSession:
             """Creates a new GenerationSession for each episode."""
-            prompt = next(prompt_provider)
             return GenerationSession(
                 model=self.generator.model,
                 tokenizer=self.generator.tokenizer,
@@ -62,6 +64,7 @@ class RLTrainer:
         def env_factory() -> SB3LstmWrapper:
             """Creates the base environment for the VecEnv."""
             env = BacktrackingEnv(session_factory=session_factory,
+                                  prompt_provider=prompt_provider,
                                   judge=self.judge,
                                   shaper=self.shaper,
                                   config=self.config.env)

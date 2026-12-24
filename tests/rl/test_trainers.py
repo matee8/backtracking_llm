@@ -8,7 +8,8 @@ from sb3_contrib import RecurrentPPO
 
 from backtracking_llm.rl.config import (EnvConfig, JudgeConfig, RLConfig,
                                         TrainingConfig)
-from backtracking_llm.rl.data import PromptProvider
+from backtracking_llm.rl.data import Example, PromptProvider
+from backtracking_llm.rl.judges import AnswerJudge
 from backtracking_llm.rl.trainers import RLTrainer
 
 # pylint: disable=redefined-outer-name
@@ -20,7 +21,7 @@ def mock_config(tmp_path: Path) -> RLConfig:
         model_name_or_path='mock-model',
         output_dir=tmp_path / 'output',
         judge=JudgeConfig(model='mock-judge'),
-        env=EnvConfig(max_seq_length=50),
+        env=EnvConfig(max_seq_length=50, judge_prompt_template='Rate {text}'),
         training=TrainingConfig(total_timesteps=100, n_steps=10, ent_coef=0.05),
     )
 
@@ -28,7 +29,7 @@ def mock_config(tmp_path: Path) -> RLConfig:
 @pytest.fixture
 def mock_prompt_provider() -> mock.Mock:
     provider = mock.Mock(spec=PromptProvider)
-    provider.__next__.return_value = 'This is a test prompt.'
+    provider.__next__.return_value = Example('This is a test prompt.', '42')
     return provider
 
 
@@ -44,9 +45,16 @@ def test_trainer_initialization(mock_shaper_cls, mock_judge_cls,
 
     mock_generator_cls.assert_called_once_with(mock_config.model_name_or_path)
     mock_generator_instance.model.to.assert_called_once_with(mock_config.device)
-    mock_judge_cls.assert_called_once_with(mock_config.judge)
+    mock_judge_cls.assert_called_once_with(mock_config.judge, 'Rate {text}')
     mock_shaper_cls.assert_called_once_with(mock_config.shaping)
     assert trainer.config == mock_config
+
+
+@mock.patch('backtracking_llm.rl.trainers.Generator.from_pretrained')
+def test_trainer_checks_answers_without_llm_judge(_, tmp_path: Path):
+    config = RLConfig(model_name_or_path='mock-model', output_dir=tmp_path)
+
+    assert isinstance(RLTrainer(config).judge, AnswerJudge)
 
 
 @mock.patch('backtracking_llm.rl.trainers.Generator.from_pretrained')
@@ -78,6 +86,7 @@ def test_train_method_orchestration(
     created_env = env_factory()
 
     mock_env_cls.assert_called_with(session_factory=mock.ANY,
+                                    prompt_provider=mock_prompt_provider,
                                     judge=trainer.judge,
                                     shaper=trainer.shaper,
                                     config=mock_config.env)
@@ -85,11 +94,11 @@ def test_train_method_orchestration(
     mock_check_env.check_env.assert_called_with(created_env)
 
     session_factory = mock_env_cls.call_args.kwargs['session_factory']
-    session_factory()
+    session_factory('This is a test prompt.')
     mock_session_cls.assert_called_once_with(
         model=trainer.generator.model,
         tokenizer=trainer.generator.tokenizer,
-        prompt=mock_prompt_provider.__next__.return_value,
+        prompt='This is a test prompt.',
         max_new_tokens=mock_config.env.max_seq_length,
     )
 

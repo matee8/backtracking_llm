@@ -51,7 +51,8 @@ class EnvConfig:
         max_seq_length: Maximum number of tokens in a generation. An episode
             also ends after twice as many steps, because backtracking could
             otherwise make it many times longer.
-        judge_prompt_template: Optional custom prompt template for judge.
+        judge_prompt_template: Optional custom message for the LLM judge. It
+            must contain the placeholder `{text}` and may contain `{prompt}`.
     """
 
     max_backtrack: int = 5
@@ -69,6 +70,18 @@ class EnvConfig:
             self.judge_prompt_template = str(self.judge_prompt_template).strip()
             if not self.judge_prompt_template:
                 self.judge_prompt_template = None
+
+        if self.judge_prompt_template is not None:
+            try:
+                message = self.judge_prompt_template.format(prompt='',
+                                                            text='<text>')
+            except (KeyError, IndexError, ValueError) as e:
+                raise ValueError(
+                    '`judge_prompt_template` may only contain the placeholders '
+                    '`{prompt}` and `{text}`. Write other braces twice.') from e
+            if '<text>' not in message:
+                raise ValueError(
+                    '`judge_prompt_template` must contain `{text}`')
 
 
 @dataclasses.dataclass
@@ -159,7 +172,9 @@ class RLConfig:
         model_name_or_path: Hugging Face model identifier.
         model_kwargs: A dictionary of keyword arguments to pass directly to the
             Hugging Face `from_pretrained` method.
-        judge: Judge configuration.
+        judge: Configuration of the LLM judge. If None, the final answer of each
+            generation is compared with the correct one, which every prompt then
+            needs.
         env: Environment configuration.
         training: Training configuration.
         output_dir: Directory for saving outputs.
@@ -168,7 +183,7 @@ class RLConfig:
 
     model_name_or_path: str
     model_kwargs: Dict[str, Any] = dataclasses.field(default_factory=dict)
-    judge: JudgeConfig = dataclasses.field(default_factory=JudgeConfig)
+    judge: Optional[JudgeConfig] = None
     env: EnvConfig = dataclasses.field(default_factory=EnvConfig)
     training: TrainingConfig = dataclasses.field(default_factory=TrainingConfig)
     shaping: ShapingConfig = dataclasses.field(default_factory=ShapingConfig)

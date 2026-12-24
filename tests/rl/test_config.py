@@ -116,6 +116,21 @@ class TestEnvConfig:
         config = EnvConfig(judge_prompt_template='   ')
         assert config.judge_prompt_template is None
 
+    def test_prompt_template_may_contain_prompt_and_braces(self):
+        template = '{prompt} {text} Reply with {{"score": 5}}'
+        config = EnvConfig(judge_prompt_template=template)
+        assert config.judge_prompt_template == template
+
+    @pytest.mark.parametrize('template, message', [
+        ('Rate this', 'must contain `{text}`'),
+        ('Rate {answer}: {text}', 'only contain the placeholders'),
+        ('Rate {}: {text}', 'only contain the placeholders'),
+        ('Rate {text', 'only contain the placeholders'),
+    ])
+    def test_invalid_prompt_template_raises(self, template, message):
+        with pytest.raises(ValueError, match=message):
+            EnvConfig(judge_prompt_template=template)
+
 
 class TestTrainingConfig:
 
@@ -226,7 +241,7 @@ class TestRLConfig:
     def test_default_values(self):
         config = RLConfig(model_name_or_path='gpt2')
         assert config.model_name_or_path == 'gpt2'
-        assert isinstance(config.judge, JudgeConfig)
+        assert config.judge is None
         assert isinstance(config.env, EnvConfig)
         assert isinstance(config.training, TrainingConfig)
         assert isinstance(config.shaping, ShapingConfig)
@@ -284,7 +299,7 @@ class TestRLConfig:
             RLConfig(model_name_or_path='gpt2', device='   ')
 
     def test_config_serializable(self):
-        config = RLConfig(model_name_or_path='gpt2')
+        config = RLConfig(model_name_or_path='gpt2', judge=JudgeConfig())
 
         serialized = dataclasses.asdict(config)
 

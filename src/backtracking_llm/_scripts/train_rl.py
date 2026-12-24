@@ -55,7 +55,9 @@ def main() -> None:
         '--prompts',
         type=Path,
         required=True,
-        help='Path to a text file containing one prompt per line.')
+        help='Path to a text file with one prompt per line, or a .jsonl file '
+        'with a "prompt" and an "answer" per line. Answers are required '
+        'without an LLM judge.')
     parser.add_argument(
         '--shuffle-prompts',
         action='store_true',
@@ -75,6 +77,11 @@ def main() -> None:
         logging.info('Loading prompts from: %s', args.prompts)
         prompt_provider = TextFilePromptProvider(args.prompts,
                                                  shuffle=args.shuffle_prompts)
+
+        if config.judge is None and any(
+                example.answer is None for example in prompt_provider.examples):
+            raise ValueError('Every prompt needs an `answer`, because no LLM '
+                             '`judge` is configured.')
 
         trainer = RLTrainer(config)
         trainer.train(prompt_provider)

@@ -1,19 +1,22 @@
 """Judge implementations for providing reward signals.
 
-This module provides both a real OpenAI-based judge for production use and a
-mock judge for testing without API dependencies.
+This module provides a judge that checks answers exactly, an optional one that
+asks an LLM, and a mock judge for testing without API dependencies.
 """
 
 import logging
 import re
-from typing import Protocol, runtime_checkable
+from decimal import Decimal
+from typing import Optional, Protocol, runtime_checkable
 
 from openai import OpenAI
-import tenacity
 
 from backtracking_llm.rl.config import JudgeConfig
+from backtracking_llm.rl.data import Example
 
 logger = logging.getLogger(__name__)
+
+_NUMBER = r'(?<!\d)-?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)'
 
 
 @runtime_checkable
@@ -24,24 +27,71 @@ class Judge(Protocol):
     environment and training pipeline.
     """
 
-    def score(self, text: str) -> float:
+    def score(self, example: Example, text: str) -> float:
         """Score the quality of generated text.
 
         Args:
+            example: The prompt that the text was generated from.
             text: The generated text to evaluate.
 
         Returns:
-            A float score typically in range [1.0, 10.0]. Higher is better.
+            A float score typically in range [0.0, 10.0]. Higher is better.
         """
         ...
+
+
+class AnswerJudge:
+    """A judge that compares the final answer with the correct one.
+
+    The final answer is the content of the last `\\boxed{}`, or the last number
+    if there is none. Numbers are compared by value, other answers as text.
+    """
+
+    def score(self, example: Example, text: str) -> float:
+        """Returns 10.0 if the final answer is correct, otherwise 0.0.
+
+        Raises:
+            ValueError: If the example has no answer.
+        """
+        if example.answer is None:
+            raise ValueError('Checking answers requires an `answer` for every '
+                             'prompt. Add them, or configure an LLM `judge`.')
+
+        expected = example.answer.split('####')[-1]
+        answer = self._find_answer(text)
+        if answer is None:
+            return 0.0
+        return 10.0 if self._normalize(answer) == self._normalize(
+            expected) else 0.0
+
+    def _find_answer(self, text: str) -> Optional[str]:
+        """Returns the last boxed text or else the last number, if any."""
+        _, marker, boxed = text.rpartition('\\boxed{')
+        if marker:
+            depth = 1
+            for i, character in enumerate(boxed):
+                depth += {'{': 1, '}': -1}.get(character, 0)
+                if depth == 0:
+                    return boxed[:i]
+            return None
+
+        numbers = re.findall(_NUMBER, text)
+        return numbers[-1] if numbers else None
+
+    def _normalize(self, answer: str) -> Decimal | str:
+        """Removes differences in notation that do not change an answer."""
+        answer = re.sub(r'\s', '', answer).rstrip('.').casefold()
+        number = answer.replace('\\', '').strip('$%')
+        if re.fullmatch(_NUMBER, number):
+            return Decimal(number.replace(',', ''))
+        return answer
 
 
 class OpenAIJudge:
     """Judge implementation using OpenAI's API.
 
-    This judge sends generated text to an OpenAI model with a carefully
-    crafted prompt asking for a 1-10 quality rating. It includes retry
-    logic for reliability and robust parsing of various response formats.
+    This judge sends the prompt and the generated text to an OpenAI model and
+    asks for a 1-10 quality rating.
 
     Attributes:
         config: The JudgeConfig used for initialization.
@@ -49,12 +99,16 @@ class OpenAIJudge:
         _prompt_template: The formatted prompt template.
     """
 
-    def __init__(self, config: JudgeConfig) -> None:
+    def __init__(self,
+                 config: JudgeConfig,
+                 prompt_template: Optional[str] = None) -> None:
         """Initialize OpenAI judge.
 
         Args:
             config: Configuration for the judge, including model selection
                 and API parameters.
+            prompt_template: The message to send, with the placeholders
+                `{prompt}` and `{text}`. If None, a default is used.
         """
         self.config = config
 
@@ -62,21 +116,18 @@ class OpenAIJudge:
             api_key=config.api_key,
             base_url=config.base_url,
             timeout=config.timeout,
-            max_retries=0,
+            max_retries=config.max_retries,
         )
 
-        self._prompt_template = self._default_prompt()
+        self._prompt_template = prompt_template or self._default_prompt()
 
-    @tenacity.retry(stop=tenacity.stop_after_attempt(3),
-                    wait=tenacity.wait_exponential(multiplier=3, min=4, max=60),
-                    reraise=True)
-    def score(self, text: str) -> float:
-        """Score text using OpenAI API with exponential backoff retry.
+    def score(self, example: Example, text: str) -> float:
+        """Score text using OpenAI API.
 
-        This method is wrapped with tenacity retry logic to handle transient
-        API failures. It will retry up to 3 times with exponential backoff.
+        The client retries connection errors, rate limits and server errors.
 
         Args:
+            example: The prompt that the text was generated from.
             text: Text to evaluate. Must be non-empty.
 
         Returns:
@@ -91,7 +142,7 @@ class OpenAIJudge:
                 'Empty text provided to judge, returning minimum score.')
             return 0.0
 
-        prompt = self._prompt_template.format(text=text)
+        prompt = self._prompt_template.format(prompt=example.prompt, text=text)
 
         response = self.client.chat.completions.create(
             model=self.config.model,
@@ -113,12 +164,13 @@ class OpenAIJudge:
         """Return the default judge prompt template.
 
         Returns:
-            A prompt template string with {text} placeholder.
+            A prompt template string with {prompt} and {text} placeholders.
         """
-        return ('Please evaluate the following text on a scale of 1-10 '
-                'for coherence, relevance, and grammatical correctness. '
+        return ('Please evaluate the following response to a prompt on a '
+                'scale of 1-10 for correctness, relevance, and coherence. '
                 'Respond with only the numeric score.\n\n'
-                'Text: {text}\n\n'
+                'Prompt: {prompt}\n\n'
+                'Response: {text}\n\n'
                 'Score (1-10):')
 
     def _parse_score(self, response: str | None) -> float:
@@ -145,8 +197,8 @@ class OpenAIJudge:
         cleaned = response.strip().lower()
 
         patterns = [
-            r'(\d+(?:\.\d+)?)\s*/\s*10", r"(\d+(?:\.\d+)?)\s+out\s+of\s+10',
-            r'(\d+(?:\.\d+)?)'
+            r'(\d+(?:\.\d+)?)\s*(?:/|out\s+of)\s*10\b',
+            r'(\d+(?:\.\d+)?)',
         ]
 
         for pattern in patterns:
@@ -187,10 +239,12 @@ class MockJudge:
         self.base_score = base_score
         self.repetition_penalty = repetition_penalty
 
-    def score(self, text: str) -> float:
+    # pylint: disable-next=unused-argument
+    def score(self, example: Example, text: str) -> float:
         """Score text deterministically based on heuristics.
 
         Args:
+            example: The prompt that the text was generated from. Ignored.
             text: Text to evaluate.
 
         Returns:

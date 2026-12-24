@@ -238,7 +238,36 @@ pipeline using Proximal Policy Optimization (PPO).
 
 **1. Prepare Data**
 
-Create a text file (`prompts.txt`) with one training prompt per line.
+Create a JSON Lines file with a `prompt` and its correct `answer` on every line.
+A generation is rewarded if its final answer is correct: the content of the last
+`\boxed{}`, or else the last number.
+
+Prompts reach the model unchanged, so apply the chat template of
+instruction-tuned models yourself. For example, with the GSM8K training set
+(requires `pip install datasets`):
+
+```python
+import json
+
+from datasets import load_dataset
+from transformers import AutoTokenizer
+
+tokenizer = AutoTokenizer.from_pretrained('Qwen/Qwen2.5-0.5B-Instruct')
+
+with open('prompts.jsonl', 'w', encoding='utf-8') as f:
+    for row in load_dataset('openai/gsm8k', 'main', split='train'):
+        question = (f'{row["question"]}\n'
+                    'Put your final answer within \\boxed{}.')
+        prompt = tokenizer.apply_chat_template([{
+            'role': 'user',
+            'content': question
+        }],
+                                               tokenize=False,
+                                               add_generation_prompt=True)
+        f.write(json.dumps({'prompt': prompt, 'answer': row['answer']}) + '\n')
+```
+
+Never train on questions that you use for benchmarking.
 
 **2. Create Configuration**
 
@@ -248,10 +277,6 @@ Create a `rl_config.yaml` file:
 model_name_or_path: "Qwen/Qwen2.5-0.5B-Instruct"
 output_dir: "rl_output"
 device: "cuda"
-
-judge:
-  model: "gpt-4-turbo-preview"
-  api_key: "sk-..."  # Or set OPENAI_API_KEY env var
 
 env:
   max_backtrack: 5
@@ -266,10 +291,19 @@ shaping:
   repetition_penalty_weight: 0.1
 ```
 
+To train on text without a correct answer, let an LLM score it from 1 to 10. The
+prompts can then also be in a plain text file with one prompt per line:
+
+```yaml
+judge:
+  model: "gpt-4-turbo-preview"
+  api_key: "sk-..."  # Or set OPENAI_API_KEY env var
+```
+
 **3. Run Training**
 
 ```bash
-backtracking-llm-train-rl --config rl_config.yaml --prompts prompts.txt
+backtracking-llm-train-rl --config rl_config.yaml --prompts prompts.jsonl
 ```
 
 This will save a `policy.zip` file in your output directory.

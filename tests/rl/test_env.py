@@ -1,5 +1,7 @@
 # pylint: disable=missing-module-docstring
 
+import itertools
+
 import pytest
 import numpy as np
 import torch
@@ -7,6 +9,7 @@ from unittest.mock import MagicMock
 from transformers import LlamaConfig, LlamaForCausalLM
 
 from backtracking_llm.generation import GenerationSession
+from backtracking_llm.rl.data import Example
 from backtracking_llm.rl.env import BacktrackingEnv
 from backtracking_llm.rl.rewards import RewardShaper
 from backtracking_llm.rl.judges import MockJudge
@@ -20,11 +23,13 @@ from backtracking_llm.rl.config import EnvConfig, ShapingConfig
 # pylint: disable=unused-argument
 # pylint: disable=unexpected-keyword-arg
 
+PROMPTS = itertools.repeat(Example('hi', '42'))
+
 
 @pytest.fixture
 def mock_session_factory():
 
-    def factory():
+    def factory(prompt):
         model = MagicMock()
         model.device = 'cpu'
         model.config.vocab_size = 50
@@ -46,7 +51,7 @@ def mock_session_factory():
         tokenizer.decode.return_value = 'test'
         tokenizer.eos_token_id = 49
 
-        return GenerationSession(model, tokenizer, prompt='hi')
+        return GenerationSession(model, tokenizer, prompt=prompt)
 
     return factory
 
@@ -71,13 +76,14 @@ def mock_shaper():
 @pytest.fixture
 def env(mock_session_factory, mock_judge, env_config):
     shaper = RewardShaper(ShapingConfig())
-    return BacktrackingEnv(mock_session_factory, mock_judge, shaper, env_config)
+    return BacktrackingEnv(mock_session_factory, PROMPTS, mock_judge, shaper,
+                           env_config)
 
 
 def test_env_initialization(mock_session_factory, mock_judge, mock_shaper,
                             env_config):
-    env = BacktrackingEnv(mock_session_factory, mock_judge, mock_shaper,
-                          env_config)
+    env = BacktrackingEnv(mock_session_factory, PROMPTS, mock_judge,
+                          mock_shaper, env_config)
     assert env.action_space.n == 4
     assert env.observation_space.shape == (5,)
 
@@ -138,8 +144,8 @@ def test_env_render(env):
 
 def test_env_step_calls_shaper(mock_session_factory, mock_judge, mock_shaper,
                                env_config):
-    env = BacktrackingEnv(mock_session_factory, mock_judge, mock_shaper,
-                          env_config)
+    env = BacktrackingEnv(mock_session_factory, PROMPTS, mock_judge,
+                          mock_shaper, env_config)
     env.reset()
     env.step(1)
     mock_shaper.assert_called_once()
@@ -151,8 +157,8 @@ def test_env_step_calls_shaper(mock_session_factory, mock_judge, mock_shaper,
 def test_env_intermediate_reward_is_from_shaper(mock_session_factory,
                                                 mock_judge, mock_shaper,
                                                 env_config):
-    env = BacktrackingEnv(mock_session_factory, mock_judge, mock_shaper,
-                          env_config)
+    env = BacktrackingEnv(mock_session_factory, PROMPTS, mock_judge,
+                          mock_shaper, env_config)
     env.reset()
     _, reward, terminated, truncated, _ = env.step(0)
     assert not terminated and not truncated
@@ -163,13 +169,13 @@ def test_env_final_reward_is_sum_of_shaper_and_judge(mock_session_factory,
                                                      mock_judge, mock_shaper,
                                                      env_config):
     env_config.max_seq_length = 1
-    env = BacktrackingEnv(mock_session_factory, mock_judge, mock_shaper,
-                          env_config)
+    env = BacktrackingEnv(mock_session_factory, PROMPTS, mock_judge,
+                          mock_shaper, env_config)
     env.reset()
     mock_judge.score = MagicMock(return_value=3.5)
     _, reward, _, _, _ = env.step(0)
     assert reward == pytest.approx(0.1 + 3.5)
-    mock_judge.score.assert_called_once_with('test')
+    mock_judge.score.assert_called_once_with(Example('hi', '42'), 'test')
 
 
 @pytest.fixture
@@ -192,10 +198,10 @@ def make_session():
     tokenizer.return_value.to.return_value = tokenizer.return_value
     tokenizer.decode.side_effect = lambda ids, **_: str(ids)
 
-    def factory(**kwargs):
+    def factory(prompt, **kwargs):
         return GenerationSession(model,
                                  tokenizer,
-                                 'prompt',
+                                 prompt,
                                  max_new_tokens=20,
                                  seed=0,
                                  **kwargs)
@@ -207,7 +213,7 @@ def make_session():
 def test_random_policy_finishes_episodes(make_session, mock_shaper, seed):
     judge = MagicMock()
     judge.score.return_value = 3.5
-    env = BacktrackingEnv(make_session, judge, mock_shaper,
+    env = BacktrackingEnv(make_session, PROMPTS, judge, mock_shaper,
                           EnvConfig(max_backtrack=5, max_seq_length=20))
     env.action_space.seed(seed)
 
@@ -228,7 +234,7 @@ def test_random_policy_finishes_episodes(make_session, mock_shaper, seed):
 def test_operator_sees_same_observations_as_in_training(monkeypatch,
                                                         make_session,
                                                         mock_judge, tmp_path):
-    env = BacktrackingEnv(make_session, mock_judge,
+    env = BacktrackingEnv(make_session, PROMPTS, mock_judge,
                           RewardShaper(ShapingConfig()),
                           EnvConfig(max_seq_length=20))
     env.reset()
@@ -240,9 +246,32 @@ def test_operator_sees_same_observations_as_in_training(monkeypatch,
     policy.predict.return_value = (0, None)
     monkeypatch.setattr('backtracking_llm.rl.operators.PPO.load',
                         lambda _: policy)
-    session = make_session(operator=RlPolicyOperator(tmp_path, 20))
+    session = make_session('hi', operator=RlPolicyOperator(tmp_path, 20))
     while not session.done:
         session.step()
 
     observations = [call.args[0] for call in policy.predict.call_args_list]
     np.testing.assert_array_equal(observations, expected)
+
+
+def test_each_episode_is_scored_with_its_own_example(make_session, mock_judge,
+                                                     mock_shaper):
+    examples = [Example('first', '1'), Example('second', '2')]
+    mock_judge.score = MagicMock(return_value=1.0)
+    prompts = []
+
+    def factory(prompt):
+        prompts.append(prompt)
+        return make_session(prompt)
+
+    env = BacktrackingEnv(factory, iter(examples), mock_judge, mock_shaper,
+                          EnvConfig(max_seq_length=2))
+
+    for _ in examples:
+        env.reset()
+        env.step(0)
+        env.step(0)
+
+    assert prompts == ['first', 'second']
+    assert [call.args[0] for call in mock_judge.score.call_args_list
+           ] == examples

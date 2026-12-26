@@ -1,5 +1,6 @@
 # pylint: disable=missing-module-docstring
 
+import json
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -209,7 +210,8 @@ def test_from_pretrained_calls_dependencies_correctly(
     generator = Generator.from_pretrained(model_name)
 
     mock_model_from_pretrained.assert_called_once_with(model_name)
-    mock_tokenizer_from_pretrained.assert_called_once_with(model_name)
+    mock_tokenizer_from_pretrained.assert_called_once_with(
+        model_name, trust_remote_code=None)
 
     assert isinstance(generator, Generator)
     assert generator.model is mock_model
@@ -227,7 +229,33 @@ def test_from_pretrained_passes_model_kwargs(mock_model_from_pretrained,
 
     mock_model_from_pretrained.assert_called_once_with(model_name,
                                                        **model_kwargs)
-    mock_tokenizer_from_pretrained.assert_called_once_with(model_name)
+    mock_tokenizer_from_pretrained.assert_called_once_with(
+        model_name, trust_remote_code=None)
+
+
+def test_from_pretrained_loads_tokenizer_with_custom_code(
+        tiny_model, tmp_path, monkeypatch):
+    # Transformers copies custom code here before it runs it.
+    monkeypatch.setattr('transformers.dynamic_module_utils.HF_MODULES_CACHE',
+                        str(tmp_path / 'modules'))
+    monkeypatch.syspath_prepend(tmp_path / 'modules')
+    path = tmp_path / 'model'
+    tiny_model.save_pretrained(path)
+    PreTrainedTokenizerFast(tokenizer_object=Tokenizer(
+        models.WordLevel({'a': 0}, unk_token='a'))).save_pretrained(path)
+    (path / 'custom.py').write_text(
+        'from transformers import PreTrainedTokenizerFast\n'
+        'class CustomTokenizer(PreTrainedTokenizerFast):\n'
+        '    pass\n')
+    config_path = path / 'tokenizer_config.json'
+    config = json.loads(config_path.read_text())
+    config['tokenizer_class'] = 'CustomTokenizer'
+    config['auto_map'] = {'AutoTokenizer': [None, 'custom.CustomTokenizer']}
+    config_path.write_text(json.dumps(config))
+
+    generator = Generator.from_pretrained(str(path), trust_remote_code=True)
+
+    assert type(generator.tokenizer).__name__ == 'CustomTokenizer'
 
 
 def test_call_is_alias_for_generate(mock_model, mock_tokenizer):

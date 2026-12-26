@@ -90,6 +90,8 @@ wrong answers.
     which changed the following text.
 -   Generation now stops at every end token of a model, not only at the one of
     its tokenizer.
+-   `Generator.from_pretrained()` did not pass `trust_remote_code` to the
+    tokenizer, so models with custom tokenizer code could not be loaded.
 -   Prompts with a chat template no longer start with two BOS tokens.
 -   Operators kept state from earlier generations, and did not restore it
     correctly after backtracking.

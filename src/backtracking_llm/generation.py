@@ -772,10 +772,13 @@ class Generator:
             model_name_or_path: The name or path of the model on the Hugging
                 Face hub.
             **model_kwargs: Additional keyword arguments to pass to the model's
-                `from_pretrained` method.
+                `from_pretrained` method. `trust_remote_code` also applies to
+                the tokenizer.
         """
         model = AutoModelForCausalLM.from_pretrained(model_name_or_path,
                                                      **model_kwargs)
-        tokenizer = AutoTokenizer.from_pretrained(model_name_or_path)
+        tokenizer = AutoTokenizer.from_pretrained(
+            model_name_or_path,
+            trust_remote_code=model_kwargs.get('trust_remote_code'))
 
         return cls(model, tokenizer)

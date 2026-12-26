@@ -424,7 +424,7 @@ def test_seeded_text_does_not_depend_on_batch(generator):
     assert generator.generate(PROMPTS[0], seed=99, **settings) != expected[0]
 
 
-def test_stream_yields_text_as_soon_as_it_is_finished(generator):
+def test_stream_yields_result_as_soon_as_it_is_finished(generator):
     stream = generator.stream_batch(PROMPTS, 2, max_new_tokens=5)
     n_calls = 0
 
@@ -439,6 +439,8 @@ def test_stream_yields_text_as_soon_as_it_is_finished(generator):
     hook.remove()
 
     assert len(remaining) == len(PROMPTS) - 1
+    assert all(result.n_tokens == 5 and result.reached_limit
+               for _, result in remaining)
     assert n_calls_first < n_calls
 
 

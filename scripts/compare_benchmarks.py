@@ -30,11 +30,10 @@ class Run:
 
     Attributes:
         scores: The score of each answer. Empty until the official scorer ran.
-        is_empty: Whether each answer is empty, because the model was still
-            thinking when it reached the token limit.
+        is_unfinished: Whether each answer was cut off by the token limit.
     """
     scores: Dict[Key, float] = dataclasses.field(default_factory=dict)
-    is_empty: Dict[Key, bool] = dataclasses.field(default_factory=dict)
+    is_unfinished: Dict[Key, bool] = dataclasses.field(default_factory=dict)
 
 
 # The runs by benchmark and name.
@@ -58,8 +57,7 @@ def read_runs(directory: pathlib.Path) -> Dict[str, Runs]:
         log_path = path.parent / 'responses' / f'{file_name}.jsonl'
         if not log_path.exists():
             continue  # The LiveCodeBench scorer uses the same ending.
-        with open(log_path, 'r', encoding='utf-8') as f:
-            settings = json.loads(f.readline())
+        settings, is_unfinished = read_responses(log_path)
         seed = settings.pop('seed')
         name = settings.pop('operator', 'baseline')
         params = settings.pop('operator_params', None)
@@ -78,11 +76,28 @@ def read_runs(directory: pathlib.Path) -> Dict[str, Runs]:
             run = runs[benchmark][name]
             for sample in task_samples:
                 key = (task, sample['doc_id'], seed)
-                run.is_empty[key] = not sample['resps'][0][0]
+                prompt = sample['arguments'][0][0]
+                run.is_unfinished[key] = is_unfinished[prompt].pop(0)
                 score = get_score(sample, official_scores)
                 if score is not None:
                     run.scores[key] = score
     return models
+
+
+def read_responses(
+        path: pathlib.Path) -> Tuple[Dict[str, Any], Dict[str, List[bool]]]:
+    """Reads the file with all responses of a run.
+
+    Returns:
+        The settings of the run, and whether the responses to each prompt were
+        cut off by the token limit. Repeated prompts are in their usual order.
+    """
+    with open(path, 'r', encoding='utf-8') as f:
+        settings, *entries = map(json.loads, f)
+    is_unfinished = collections.defaultdict(list)
+    for entry in sorted(entries, key=lambda entry: entry['request']['sample']):
+        is_unfinished[entry['request']['prompt']].append(entry['reached_limit'])
+    return settings, is_unfinished
 
 
 def read_official_scores(directory: pathlib.Path, file_name: str,
@@ -149,7 +164,7 @@ def compare(run: Run, baseline: Run) -> Optional[Tuple[float, float, float]]:
 def print_table(runs: Runs) -> None:
     """Prints the runs of one model as a Markdown table, in percent."""
     print('| Benchmark | Run | Answers | Score | Difference (95% interval) | '
-          'Empty |')
+          'Unfinished |')
     print('|---|---|---|---|---|---|')
     for benchmark, runs_by_name in sorted(runs.items()):
         baseline = runs_by_name.get('baseline', Run())
@@ -159,20 +174,21 @@ def print_table(runs: Runs) -> None:
             score = 'not scored'
             difference = ''
             result = None
-            if len(run.scores) == len(run.is_empty):
+            if len(run.scores) == len(run.is_unfinished):
                 score = f'{np.mean(list(run.scores.values())):.1%}'
                 if name != 'baseline':
                     result = compare(run, baseline)
             if result:
                 mean, low, high = (100 * value for value in result)
                 difference = f'{mean:+.1f} ({low:+.1f} to {high:+.1f})'
-            n_shared = len(run.is_empty.keys() & baseline.is_empty.keys())
-            n_answers = str(len(run.is_empty))
-            if n_shared < len(run.is_empty):
+            n_shared = len(run.is_unfinished.keys() &
+                           baseline.is_unfinished.keys())
+            n_answers = str(len(run.is_unfinished))
+            if n_shared < len(run.is_unfinished):
                 n_answers += f' ({n_shared} shared)'
-            empty = f'{np.mean(list(run.is_empty.values())):.1%}'
+            unfinished = f'{np.mean(list(run.is_unfinished.values())):.1%}'
             print(f'| {benchmark} | {name} | {n_answers} | {score} | '
-                  f'{difference} | {empty} |')
+                  f'{difference} | {unfinished} |')
 
 
 def main() -> None:

@@ -103,11 +103,11 @@ class BacktrackingLM(HFLM):
                     operator=self._operator,
                     seeds=[self._get_seed(records[i]) for i in indices],
                     **json.loads(settings))
-                for i, response in finished:
+                for i, result in finished:
                     index = indices[i]
-                    responses[index] = response
+                    responses[index] = result.text
                     if self._response_log:
-                        self._response_log.add(records[index], response)
+                        self._response_log.add(records[index], result)
                     progress.update()
 
         return [

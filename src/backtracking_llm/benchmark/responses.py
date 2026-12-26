@@ -5,6 +5,8 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from backtracking_llm.generation import GenerationResult
+
 logger = logging.getLogger(__name__)
 
 
@@ -52,10 +54,20 @@ class ResponseLog:
         """Returns the saved response to a request, or None."""
         return self._responses.get(self._key(request))
 
-    def add(self, request: Dict[str, Any], response: str) -> None:
-        """Saves the response to a request."""
-        self._append({'request': request, 'response': response})
-        self._responses[self._key(request)] = response
+    def add(self, request: Dict[str, Any], result: GenerationResult) -> None:
+        """Saves the response to a request.
+
+        Only the text is scored. The rest shows why a response is wrong or
+        missing, for example because the model was still thinking.
+        """
+        self._append({
+            'request': request,
+            'response': result.text,
+            'full_text': result.full_text,
+            'n_tokens': result.n_tokens,
+            'reached_limit': result.reached_limit
+        })
+        self._responses[self._key(request)] = result.text
 
     def _read_complete_lines(self) -> List[str]:
         """Reads the file and removes a last line that was only partly written.

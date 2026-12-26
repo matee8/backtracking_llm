@@ -29,13 +29,18 @@ def script():
 
 
 @pytest.fixture
-def run_benchmark(mock_generator, tmp_path):
-    """Saves a baseline and an operator run with the given answers."""
+def run_benchmark(mock_generator, make_result, tmp_path):
+    """Saves a baseline and an operator run with the given answers.
+
+    Answers that end with `...` are cut off by the token limit.
+    """
 
     def run(task, baseline_answers, operator_answers, seed=0, model='model'):
         mock_generator.stream_batch.side_effect = (
             lambda prompts, operator, **_: enumerate(
-                operator_answers if operator else baseline_answers))
+                make_result(answer.removesuffix('...'), answer.endswith('...'))
+                for answer in (operator_answers
+                               if operator else baseline_answers)))
         output_dir = tmp_path / 'results' / model / str(seed)
         with patch(
                 'backtracking_llm.benchmark.runner.Generator.from_pretrained',
@@ -126,7 +131,8 @@ def test_only_shared_questions_are_compared(script):
 
 def test_runs_with_several_seeds_are_combined(run_benchmark, get_rows,
                                               arithmetic_task):
-    run_benchmark(arithmetic_task, ['2', '3', 'x', ''], ['2', '3', '4', ''])
+    run_benchmark(arithmetic_task, ['2', '3', 'x', '...'],
+                  ['2', '3', '4...', '...'])
     run_benchmark(arithmetic_task, ['2', '3', 'x', 'x'], ['2', '3', '4', 'x'],
                   seed=1)
 
@@ -137,7 +143,8 @@ def test_runs_with_several_seeds_are_combined(run_benchmark, get_rows,
         'arithmetic', 'ProbabilityThreshold(min_probability=0.1)', '8', '75.0%'
     ]
     assert operator[4].startswith('+25.0 (+0.0 to +')
-    assert operator[5] == '12.5%'
+    # An answer that was cut off can still be correct.
+    assert operator[5] == '25.0%'
 
 
 def test_models_are_not_mixed(run_benchmark, get_rows, arithmetic_task):
@@ -145,6 +152,18 @@ def test_models_are_not_mixed(run_benchmark, get_rows, arithmetic_task):
     run_benchmark(arithmetic_task, ['x'] * 4, ['x'] * 4, model='b')
 
     assert [row[3] for row in get_rows()] == ['25.0%', '25.0%', '0.0%', '0.0%']
+
+
+def test_repeated_questions_are_counted_separately(monkeypatch, run_benchmark,
+                                                   get_rows, arithmetic_task):
+    question = {'question': '1 + 1 =', 'answer': '2'}
+    monkeypatch.setitem(
+        arithmetic_task, 'custom_dataset',
+        lambda **_: {'test': datasets.Dataset.from_list([question] * 2)})
+
+    run_benchmark(arithmetic_task, ['2', '...'], ['2', '2'])
+
+    assert [row[5] for row in get_rows()] == ['50.0%', '0.0%']
 
 
 def test_official_scores_are_read(monkeypatch, run_benchmark, get_rows):

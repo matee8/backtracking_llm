@@ -10,9 +10,10 @@ from lm_eval.tasks import TaskManager
 from transformers import (PretrainedConfig, PreTrainedModel,
                           PreTrainedTokenizerFast)
 
-from backtracking_llm.generation import Generator
+from backtracking_llm.generation import GenerationResult, Generator
 
 # pylint: disable=missing-function-docstring
+# pylint: disable=redefined-outer-name
 
 
 @pytest.fixture(autouse=True)
@@ -60,10 +61,20 @@ def arithmetic_task():
 
 
 @pytest.fixture
-def mock_generator() -> MagicMock:
+def make_result():
+    """Creates the result of a generation without thinking."""
+
+    def make(text, reached_limit=False):
+        return GenerationResult(text, text, len(text), reached_limit)
+
+    return make
+
+
+@pytest.fixture
+def mock_generator(make_result) -> MagicMock:
     generator = create_autospec(Generator, instance=True)
     generator.stream_batch.side_effect = lambda prompts, **_: (
-        (i, ' a generated response.') for i in range(len(prompts)))
+        (i, make_result(' a generated response.')) for i in range(len(prompts)))
 
     mock_model = create_autospec(PreTrainedModel, instance=True)
     mock_config = create_autospec(PretrainedConfig, instance=True)

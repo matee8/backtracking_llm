@@ -34,6 +34,24 @@ class StepResult:
     position: int
 
 
+@dataclasses.dataclass(frozen=True)
+class GenerationResult:
+    """A finished text and how it was generated.
+
+    Attributes:
+        text: The generated text. If the model thinks first, only what follows
+            its thinking.
+        full_text: Everything that was generated, including the thinking and
+            special tokens, but not tokens that were removed.
+        n_tokens: The number of tokens in `full_text`.
+        reached_limit: Whether the text was cut off by `max_new_tokens`.
+    """
+    text: str
+    full_text: str
+    n_tokens: int
+    reached_limit: bool
+
+
 class GenerationSession:
     """Stateful, non-iterator session for controlled text generation.
 
@@ -292,6 +310,15 @@ class GenerationSession:
                                      skip_special_tokens=True)
         return text if self._think_end_token_id is None else text.lstrip()
 
+    def get_result(self) -> GenerationResult:
+        """Returns the generated text and how it was generated."""
+        return GenerationResult(text=self.get_decoded_text(),
+                                full_text=self.tokenizer.decode(
+                                    self._input_ids[0, self.prompt_length:]),
+                                n_tokens=self._generated_token_count,
+                                reached_limit=(self._reached_limit() and
+                                               not self._ended_itself()))
+
     def __repr__(self) -> str:
         """Returns a developer-friendly representation of the session state."""
         return (f'<GenerationSession generated={self._generated_token_count}/'
@@ -444,10 +471,17 @@ class GenerationSession:
 
     def _should_stop(self) -> bool:
         """Check if generation should stop based on stop sequences or limits."""
-        if self._generated_token_count >= self.max_new_tokens:
+        if self._reached_limit():
             logger.debug('Stopping: max_new_tokens reached')
             return True
 
+        return self._ended_itself()
+
+    def _reached_limit(self) -> bool:
+        return self._generated_token_count >= self.max_new_tokens
+
+    def _ended_itself(self) -> bool:
+        """Checks if the output ends with an EOS token or a stop sequence."""
         if self._input_ids[0, -1].item() in self._eos_token_ids:
             logger.debug('Stopping: EOS token detected')
             return True
@@ -611,24 +645,25 @@ class Generator:
                 batches.
         """
         outputs = [''] * len(prompts)
-        for index, text in self.stream_batch(prompts, batch_size, operator,
-                                             seeds, **generation_kwargs):
-            outputs[index] = text
+        for index, result in self.stream_batch(prompts, batch_size, operator,
+                                               seeds, **generation_kwargs):
+            outputs[index] = result.text
         return outputs
 
     @torch.inference_mode()
-    def stream_batch(self,
-                     prompts: Sequence[str],
-                     batch_size: int,
-                     operator: Optional[Operator] = None,
-                     seeds: Optional[Sequence[int]] = None,
-                     **generation_kwargs) -> Iterator[Tuple[int, str]]:
-        """Works like `generate_batch`, but yields each text once finished.
+    def stream_batch(
+            self,
+            prompts: Sequence[str],
+            batch_size: int,
+            operator: Optional[Operator] = None,
+            seeds: Optional[Sequence[int]] = None,
+            **generation_kwargs) -> Iterator[Tuple[int, GenerationResult]]:
+        """Works like `generate_batch`, but yields each result once finished.
 
         Takes the same arguments and raises the same errors.
 
         Yields:
-            The index of a prompt and the text generated from it.
+            The index of a prompt and the result of generating from it.
         """
         if batch_size < 1:
             raise ValueError('`batch_size` must be a positive integer')
@@ -667,7 +702,7 @@ class Generator:
                 row_cache = session.generate_until_cached(row_cache)
                 if row_cache is None:
                     operators.append(session.operator)
-                    yield index, session.get_decoded_text()
+                    yield index, session.get_result()
                 else:
                     cache.add_row(row_cache)
                     rows.append((index, session))
@@ -682,7 +717,7 @@ class Generator:
                 n_removed = session.advance(logits[i:i + 1])
                 if session.done:
                     operators.append(session.operator)
-                    yield index, session.get_decoded_text()
+                    yield index, session.get_result()
                 elif n_removed and not cache.rollback(i, n_removed):
                     restarting.append((index, session, cache.copy_row(i)))
                 else:

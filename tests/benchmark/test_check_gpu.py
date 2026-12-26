@@ -110,10 +110,13 @@ def test_saves_answers_without_thinking(run, tmp_path):
                for answer in answers)
 
 
+@pytest.mark.usefixtures('endless_answers')
 def test_thinks_by_default(run, tmp_path):
     run()
 
     settings, answers = read_answers(tmp_path)
+    assert all(answer['full_text'] and answer['n_tokens'] == 20 and
+               answer['reached_limit'] for answer in answers)
     assert settings['thinking'] is True
     assert all(answer['request']['settings']['think_end_token'] == '!'
                for answer in answers)

@@ -9,7 +9,8 @@ from transformers import (LlamaConfig, LlamaForCausalLM, PreTrainedModel,
                           PreTrainedTokenizer, PreTrainedTokenizerFast,
                           TopPLogitsWarper)
 
-from backtracking_llm.generation import Generator, GenerationSession
+from backtracking_llm.generation import (GenerationResult, Generator,
+                                         GenerationSession)
 from backtracking_llm.decision import (CycleRepetition, EntropyThreshold,
                                        LogitThreshold, NGramOverlap, Operator,
                                        ProbabilityDrop, ProbabilityMargin,
@@ -916,6 +917,41 @@ def test_backtracking_after_thinking_keeps_answer(mock_model):
     session.step()
 
     assert session.get_decoded_text() == 'd'
+
+
+def test_result_contains_thinking(mock_model):
+    session = thinking_session(mock_model,
+                               [*b'a', *b'x', SPECIAL, *b' b', WORD])
+    session.step()
+    session.step()
+    session.backtrack(1)
+    while not session.done:
+        session.step()
+
+    assert session.get_result() == GenerationResult(
+        text='bUser',
+        full_text='a<special> bUser',
+        n_tokens=5,
+        reached_limit=False)
+
+
+@pytest.mark.parametrize('token_ids, reached_limit', [
+    ([*b'ab'], True),
+    ([*b'a', SUFFIX], False),
+    ([*b'a', WORD], False),
+])
+def test_result_shows_whether_text_was_cut_off(mock_model, token_ids,
+                                               reached_limit):
+    # All texts are as long as the limit, but the last two end there anyway.
+    mock_model.generation_config.eos_token_id = SUFFIX
+    session = scripted_session(mock_model,
+                               byte_level_tokenizer(),
+                               token_ids,
+                               stop_sequences=['User'])
+    while not session.done:
+        session.step()
+
+    assert session.get_result().reached_limit is reached_limit
 
 
 def test_raises_when_thinking_does_not_end_with_single_token(mock_model):

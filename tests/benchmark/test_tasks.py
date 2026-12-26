@@ -15,9 +15,15 @@ from backtracking_llm.benchmark.config import (BenchmarkingConfig,
 from backtracking_llm.benchmark.runner import BenchmarkRunner
 
 
-def answer_with(generator, responses):
-    generator.stream_batch.side_effect = lambda prompts, **_: enumerate(
-        responses[:len(prompts)])
+@pytest.fixture
+def answer_with(mock_generator, make_result):
+    """Sets the texts that the generator returns."""
+
+    def set_responses(responses):
+        mock_generator.stream_batch.side_effect = lambda prompts, **_: (
+            enumerate(map(make_result, responses[:len(prompts)])))
+
+    return set_responses
 
 
 @pytest.fixture
@@ -66,7 +72,8 @@ def run(mock_generator, tmp_path):
     return run_benchmark
 
 
-def test_ifbench_responses_are_exported(monkeypatch, mock_generator, run):
+def test_ifbench_responses_are_exported(monkeypatch, mock_generator,
+                                        answer_with, run):
     prompts = ['Say hi. ', 'Use {{braces}} and \u00e9.']
     monkeypatch.setattr(
         datasets, 'load_dataset', lambda *_, **__: datasets.DatasetDict({
@@ -75,7 +82,7 @@ def test_ifbench_responses_are_exported(monkeypatch, mock_generator, run):
                     'prompt': prompt
                 } for prompt in prompts])
         }))
-    answer_with(mock_generator, ['Hi!\n\nBye.', ''])
+    answer_with(['Hi!\n\nBye.', ''])
 
     # The official benchmark has no examples, so the setting has no effect.
     output_dir = run('ifbench',
@@ -96,8 +103,8 @@ def test_ifbench_responses_are_exported(monkeypatch, mock_generator, run):
 
 
 @pytest.mark.usefixtures('livecodebench_files')
-def test_livecodebench_code_is_exported(mock_generator, run):
-    answer_with(mock_generator, [
+def test_livecodebench_code_is_exported(mock_generator, answer_with, run):
+    answer_with([
         'First:\n```python\nold\n```\nNew:\n```python\nx = 1\n\nprint(x)\n```',
         'No code, or an unfinished block:\n```python\nx',
         '',

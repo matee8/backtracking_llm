@@ -83,10 +83,10 @@ class TestBacktrackingLM:
         assert mock_generator.stream_batch.call_args.kwargs[
             'stop_sequences'] == ['Question:']
 
-    def test_generate_until_removes_stop_sequence(self,
+    def test_generate_until_removes_stop_sequence(self, make_result,
                                                   mock_generator: MagicMock):
         mock_generator.stream_batch.side_effect = lambda *_, **__: iter([(
-            0, 'The answer is 2. Question:')])
+            0, make_result('The answer is 2. Question:'))])
         model = BacktrackingLM(generator=mock_generator)
 
         results = model.generate_until(
@@ -161,7 +161,7 @@ class TestBacktrackingLM:
         assert get_seeds(0, ['b', 'a']) == [b, a]
         assert not {a, b} & set(get_seeds(1, ['a', 'b']))
 
-    def test_logged_responses_are_not_generated_again(self,
+    def test_logged_responses_are_not_generated_again(self, make_result,
                                                       mock_generator: MagicMock,
                                                       tmp_path):
 
@@ -178,7 +178,7 @@ class TestBacktrackingLM:
 
         generate(['a', 'b'])
         mock_generator.stream_batch.side_effect = lambda *_, **__: iter([(
-            0, 'new')])
+            0, make_result('new'))])
 
         assert generate(['a', 'c', 'b']) == [
             ' a generated response.', 'new', ' a generated response.'

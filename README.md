@@ -265,10 +265,11 @@ The runner will execute the pipeline as defined: run the baseline, then run the
 20-trial hyperparameter search. All results will be saved as JSON files in the
 `benchmark_results/gsm8k_qwen` directory.
 
-Every finished response is saved in its `responses` directory. If a run is
-interrupted, start it again with the same configuration to continue. Delete that
-directory to generate everything again, for example after changing a policy file
-that an operator loads.
+Every finished response is saved in its `responses` directory, with the
+reasoning, the number of tokens and whether `max_new_tokens` cut it off. If a
+run is interrupted, start it again with the same configuration to continue.
+Delete that directory to generate everything again, for example after changing a
+policy file that an operator loads.
 
 `limit` always uses the first questions. To choose them yourself, for example to
 keep tuning and final questions apart, list their numbers for each task instead:
@@ -325,7 +326,8 @@ python scripts/compare_benchmarks.py benchmark_results
 ```
 
 It prints the difference for each operator with a 95% interval. An interval that
-contains 0 means that the difference can be due to chance.
+contains 0 means that the difference can be due to chance. "Unfinished" is the
+share of answers that `max_new_tokens` cut off.
 
 To load a model in 4 bits, add:
 

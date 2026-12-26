@@ -1,12 +1,19 @@
 """Measures how fast a model runs on this GPU, how much memory it needs, and how
 long its answers are, to plan the benchmarks.
 
-Example: python scripts/check_gpu.py qwen3.5-2b
+The answers are saved in `logs`.
+
+Examples:
+    python scripts/check_gpu.py qwen3.5-2b
+    python scripts/check_gpu.py qwen3.5-2b --benchmarks ifbench --no-thinking
 """
 
 import argparse
+import copy
+import datetime
 import gc
 import os
+import pathlib
 import time
 from typing import Any, Dict, List, Optional
 
@@ -14,6 +21,8 @@ import torch
 
 from backtracking_llm.benchmark.config import EvaluationConfig, GenerationConfig
 from backtracking_llm.benchmark.evaluator import Evaluator
+from backtracking_llm.benchmark.responses import ResponseLog
+from backtracking_llm.decision import CycleRepetition, Operator
 from backtracking_llm.generation import Generator
 
 FOUR_BIT = {
@@ -21,6 +30,8 @@ FOUR_BIT = {
     'load_in_4bit': True,
     'bnb_4bit_compute_dtype': 'bfloat16',
 }
+# Answers of thousands of tokens need much more memory than the speed test, so
+# `answer_batch_size` is how many of them are generated at the same time.
 MODELS: Dict[str, Dict[str, Any]] = {
     'qwen3.5-0.8b': {
         'path': 'Qwen/Qwen3.5-0.8B',
@@ -28,6 +39,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
             'dtype': 'bfloat16'
         },
         'temperature': 1.0,
+        'answer_batch_size': 16,
     },
     'qwen3.5-2b': {
         'path': 'Qwen/Qwen3.5-2B',
@@ -35,6 +47,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
             'dtype': 'bfloat16'
         },
         'temperature': 1.0,
+        'answer_batch_size': 8,
     },
     'qwen3.5-4b': {
         'path': 'Qwen/Qwen3.5-4B',
@@ -43,6 +56,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
             'quantization_config': FOUR_BIT
         },
         'temperature': 1.0,
+        'answer_batch_size': 4,
     },
     'nanbeige4.3-3b': {
         'path': 'Nanbeige/Nanbeige4.3-3B',
@@ -52,6 +66,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
             'trust_remote_code': True
         },
         'temperature': 0.6,
+        'answer_batch_size': 2,
     },
 }
 # The number of questions per task. MMLU-Pro consists of 14 tasks.
@@ -60,43 +75,80 @@ BATCH_SIZES = (1, 2, 4, 8, 16, 32)
 MAX_ANSWER_TOKENS = 8192
 THINK_END_TOKEN = '</think>'
 DEVICE = 'cuda'
+OUTPUT_DIR = pathlib.Path('logs')
 
 
 class CountTokens:
-    """Counts the tokens chosen for every prompt.
+    """Counts the tokens of every prompt, and passes them to an operator.
 
-    Copies of the operator share the lists.
+    Copies share the lists, which have one entry for each prompt.
 
     Attributes:
-        lengths: The number of tokens for each prompt.
-        start_times: When each prompt was started.
-        n_removed: How many tokens to remove once, after 60 tokens.
+        operator: The operator that decides when to backtrack, if any.
+        n_generated: The number of generated tokens, including removed ones.
+        n_removed: The number of removed tokens.
+        start_times: When the prompt was started.
     """
 
-    def __init__(self,
-                 n_removed: int = 0,
-                 lengths: Optional[List[int]] = None,
-                 start_times: Optional[List[float]] = None) -> None:
-        self.n_removed = n_removed
-        self.lengths = [] if lengths is None else lengths
-        self.start_times = [] if start_times is None else start_times
+    def __init__(self, operator: Optional[Operator] = None) -> None:
+        self.operator = operator
+        self.n_generated: List[int] = []
+        self.n_removed: List[int] = []
+        self.start_times: List[float] = []
         self._index = 0
 
-    def __deepcopy__(self, _: Dict[int, Any]) -> 'CountTokens':
-        return CountTokens(self.n_removed, self.lengths, self.start_times)
+    def __deepcopy__(self, memo: Dict[int, Any]) -> 'CountTokens':
+        other = copy.copy(self)
+        other.operator = copy.deepcopy(self.operator, memo)
+        return other
 
     def reset(self) -> None:
-        self._index = len(self.lengths)
-        self.lengths.append(0)
+        self._index = len(self.n_generated)
+        self.n_generated.append(0)
+        self.n_removed.append(0)
         self.start_times.append(time.perf_counter())
+        if self.operator is not None:
+            self.operator.reset()
 
     def __call__(self, logits: torch.Tensor, probabilities: torch.Tensor,
                  position: int, token: str) -> int:
-        self.lengths[self._index] += 1
-        return self.n_removed if self.lengths[self._index] == 60 else 0
+        self.n_generated[self._index] += 1
+        if self.operator is None:
+            return 0
+        return self.operator(logits, probabilities, position, token)
+
+    def backtrack(self, n_tokens: int) -> None:
+        self.n_removed[self._index] += n_tokens
+        if self.operator is not None:
+            self.operator.backtrack(n_tokens)
+
+
+class RemoveOnce:
+    """Removes 30 tokens once, after 60 tokens."""
+
+    def __init__(self) -> None:
+        self._n_tokens = 0
+
+    def reset(self) -> None:
+        self._n_tokens = 0
+
+    def __call__(self, logits: torch.Tensor, probabilities: torch.Tensor,
+                 position: int, token: str) -> int:
+        self._n_tokens += 1
+        return 30 if self._n_tokens == 60 else 0
 
     def backtrack(self, n_tokens: int) -> None:
         pass
+
+
+def describe_memory() -> str:
+    """Returns the peak memory that was in use, and that PyTorch reserved.
+
+    A large difference means that free memory is split into unusable pieces.
+    """
+    used = torch.cuda.max_memory_allocated() / 2**30
+    reserved = torch.cuda.max_memory_reserved() / 2**30
+    return f'{used:.1f} GiB ({reserved:.1f} GiB reserved)'
 
 
 def get_prompts(n_prompts: int) -> List[str]:
@@ -113,10 +165,9 @@ def measure_speed(generator: Generator, batch_size: int) -> None:
                              range(batch_size),
                              max_new_tokens=256)
     seconds = time.perf_counter() - operator.start_times[0]
-    memory = torch.cuda.max_memory_allocated() / 2**30
     print(
-        f'batch size {batch_size}: {sum(operator.lengths) / seconds:.0f} '
-        f'tokens/s, {memory:.1f} GiB',
+        f'batch size {batch_size}: {sum(operator.n_generated) / seconds:.0f} '
+        f'tokens/s, {describe_memory()}',
         flush=True)
 
 
@@ -128,7 +179,7 @@ def compare_batch_with_single(generator: Generator) -> None:
     """
     prompts = get_prompts(4)
     settings: Dict[str, Any] = {
-        'operator': CountTokens(n_removed=30),
+        'operator': RemoveOnce(),
         'temperature': 0.0,
         'max_new_tokens': 128
     }
@@ -162,32 +213,45 @@ def get_logit_gap(generator: Generator, text: str,
 
 
 def measure_answers(generator: Generator, temperature: float, task: Any,
-                    n_questions: int, batch_size: int) -> None:
-    """Prints the length of real answers, and their speed and peak memory."""
-    operator = CountTokens()
+                    n_questions: int, thinking: bool,
+                    operator: Optional[Operator], output_dir: pathlib.Path,
+                    batch_size: int) -> None:
+    """Saves real answers, and prints their length, speed and peak memory."""
+    counter = CountTokens(operator)
+    path = output_dir / f'{task}_batch{batch_size}.jsonl'
+    response_log = ResponseLog(path, {
+        'thinking': thinking,
+        'operator': repr(operator)
+    })
     torch.cuda.reset_peak_memory_stats()
     Evaluator(
         EvaluationConfig(tasks=[task],
                          limit=n_questions,
                          apply_chat_template=True,
-                         enable_thinking=True,
-                         think_end_token=THINK_END_TOKEN,
+                         enable_thinking=thinking,
+                         think_end_token=THINK_END_TOKEN if thinking else None,
                          batch_size=batch_size)).run(
                              generator,
                              GenerationConfig(max_new_tokens=MAX_ANSWER_TOKENS,
                                               temperature=temperature,
                                               top_k=20,
-                                              top_p=0.95), operator)
+                                              top_p=0.95), counter,
+                             response_log)
     # Loading the questions can take minutes, so it is not counted.
-    seconds = time.perf_counter() - operator.start_times[0]
-    memory = torch.cuda.max_memory_allocated() / 2**30
-    lengths = operator.lengths
+    seconds = time.perf_counter() - counter.start_times[0]
+    lengths = [
+        generated - removed
+        for generated, removed in zip(counter.n_generated, counter.n_removed)
+    ]
     n_unfinished = sum(n >= MAX_ANSWER_TOKENS for n in lengths)
+    # There can be fewer questions than places in the batch.
     print(
-        f'{task}, batch size {batch_size}: {len(lengths)} answers, '
+        f'{task}, batch size {min(batch_size, len(lengths))}: '
+        f'{len(lengths)} answers, '
         f'{sum(lengths) / len(lengths):.0f} tokens on average, '
-        f'{n_unfinished} unfinished, {sum(lengths) / seconds:.0f} tokens/s, '
-        f'{memory:.1f} GiB',
+        f'{n_unfinished} unfinished, {sum(counter.n_removed)} tokens removed, '
+        f'{sum(counter.n_generated) / seconds:.0f} tokens/s, '
+        f'{describe_memory()}',
         flush=True)
 
 
@@ -204,31 +268,50 @@ def fits(measure, *args) -> bool:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('model', choices=MODELS)
-    model = MODELS[parser.parse_args().model]
+    parser.add_argument('--benchmarks',
+                        nargs='+',
+                        choices=BENCHMARKS,
+                        help='only answer questions from these benchmarks, and '
+                        'skip the speed test')
+    parser.add_argument('--no-thinking',
+                        action='store_true',
+                        help='answer without thinking first')
+    parser.add_argument('--cycle-repetition',
+                        action='store_true',
+                        help='answer with the CycleRepetition operator')
+    args = parser.parse_args()
+    model = MODELS[args.model]
 
     # The optimized kernels that transformers downloads by default need a newer
     # version of triton than torch 2.8 installs.
     os.environ['USE_HUB_KERNELS'] = 'NO'
+    # The cache grows with every token, which splits the free memory into pieces
+    # that are too small to use. This lets PyTorch join them.
+    os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
     generator = Generator.from_pretrained(model['path'],
                                           device_map=DEVICE,
                                           **model['model_kwargs'])
 
-    compare_batch_with_single(generator)
+    if not args.benchmarks:
+        compare_batch_with_single(generator)
+        for batch_size in BATCH_SIZES:
+            if not fits(measure_speed, generator, batch_size):
+                break
 
-    batch_sizes = []
-    for batch_size in BATCH_SIZES:
-        if not fits(measure_speed, generator, batch_size):
-            break
-        batch_sizes.append(batch_size)
-
-    # Long answers need more memory, so the batch size may have to shrink.
-    for task, n_questions in BENCHMARKS.items():
-        while batch_sizes and not fits(measure_answers, generator,
-                                       model['temperature'], task, n_questions,
-                                       batch_sizes[-1]):
-            batch_sizes.pop()
+    started = datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
+    output_dir = OUTPUT_DIR / f'{args.model}_{started}'
+    operator = CycleRepetition() if args.cycle_repetition else None
+    batch_size = model['answer_batch_size']
+    for task in args.benchmarks or BENCHMARKS:
+        while batch_size and not fits(
+                measure_answers, generator, model['temperature'], task,
+                BENCHMARKS[task], not args.no_thinking, operator, output_dir,
+                batch_size):
+            batch_size //= 2
 
 
 if __name__ == '__main__':

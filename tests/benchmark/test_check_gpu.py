@@ -1,6 +1,7 @@
 """Runs the script for checking a GPU with a tiny model on the CPU."""
 
 import importlib.util
+import json
 import pathlib
 import re
 import time
@@ -29,12 +30,14 @@ def run(monkeypatch, capsys, model_path, arithmetic_task):
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     monkeypatch.setattr(
-        script, 'MODELS',
-        {'tiny': {
-            'path': model_path,
-            'model_kwargs': {},
-            'temperature': 1.0
-        }})
+        script, 'MODELS', {
+            'tiny': {
+                'path': model_path,
+                'model_kwargs': {},
+                'temperature': 1.0,
+                'answer_batch_size': 4
+            }
+        })
     monkeypatch.setitem(tasks.EXPORTED_TASKS, 'arithmetic', arithmetic_task)
     monkeypatch.setattr(script, 'BENCHMARKS', {'arithmetic': 3})
     monkeypatch.setattr(script, 'BATCH_SIZES', (1, 2, 4))
@@ -43,14 +46,31 @@ def run(monkeypatch, capsys, model_path, arithmetic_task):
     monkeypatch.setattr(script, 'DEVICE', 'cpu')
     monkeypatch.setattr(torch.cuda, 'reset_peak_memory_stats', lambda: None)
     monkeypatch.setattr(torch.cuda, 'max_memory_allocated', lambda: 2**30)
+    monkeypatch.setattr(torch.cuda, 'max_memory_reserved', lambda: 2**31)
     monkeypatch.setenv('USE_HUB_KERNELS', 'YES')
-    monkeypatch.setattr('sys.argv', ['check_gpu.py', 'tiny'])
+    monkeypatch.setenv('PYTORCH_CUDA_ALLOC_CONF', '')
 
-    def run_script():
+    def run_script(*options):
+        monkeypatch.setattr('sys.argv', ['check_gpu.py', 'tiny', *options])
         script.main()
         return capsys.readouterr().out
 
     return run_script
+
+
+@pytest.fixture
+def endless_answers(monkeypatch):
+    """Makes the length of answers predictable, as they never end early."""
+    monkeypatch.setattr(
+        'backtracking_llm.generation.GenerationSession._collect_eos_token_ids',
+        lambda _: set())
+
+
+def read_answers(directory):
+    """Returns the settings and the answers in the only file of a run."""
+    path, = directory.glob('logs/tiny_*/arithmetic_batch4.jsonl')
+    settings, *answers = map(json.loads, path.read_text().splitlines())
+    return settings, answers
 
 
 def limit_memory(monkeypatch, is_too_large):
@@ -65,19 +85,61 @@ def limit_memory(monkeypatch, is_too_large):
     monkeypatch.setattr(Generator, 'stream_batch', stream)
 
 
-def test_prints_every_measurement(monkeypatch, run):
-    # A model that never ends its answers makes their length predictable.
-    monkeypatch.setattr(
-        'backtracking_llm.generation.GenerationSession._collect_eos_token_ids',
-        lambda _: set())
-
+@pytest.mark.usefixtures('endless_answers')
+def test_prints_every_measurement(run):
     output = run()
 
     assert 'same text in batch and single: 4 of 4' in output
-    assert re.findall(r'^batch size (\d+): \d+ tokens/s, 1.0 GiB', output,
-                      re.MULTILINE) == ['1', '2', '4']
-    assert ('arithmetic, batch size 4: 3 answers, 20 tokens on average, '
-            '3 unfinished') in output
+    assert re.findall(
+        r'^batch size (\d+): \d+ tokens/s, 1.0 GiB \(2.0 GiB reserved\)',
+        output, re.MULTILINE) == ['1', '2', '4']
+    # There are only three questions for a batch of four.
+    assert ('arithmetic, batch size 3: 3 answers, 20 tokens on average, '
+            '3 unfinished, 0 tokens removed') in output
+
+
+@pytest.mark.usefixtures('endless_answers')
+def test_saves_answers_without_thinking(run, tmp_path):
+    run('--no-thinking')
+
+    settings, answers = read_answers(tmp_path)
+    assert settings == {'thinking': False, 'operator': 'None'}
+    assert len(answers) == 3
+    assert all(answer['response'] for answer in answers)
+    assert all(answer['request']['settings']['think_end_token'] is None
+               for answer in answers)
+
+
+def test_thinks_by_default(run, tmp_path):
+    run()
+
+    settings, answers = read_answers(tmp_path)
+    assert settings['thinking'] is True
+    assert all(answer['request']['settings']['think_end_token'] == '!'
+               for answer in answers)
+
+
+@pytest.mark.usefixtures('endless_answers')
+def test_removed_tokens_do_not_count_as_length(monkeypatch, run, tmp_path):
+    # Tokens are removed until the limit for every position is reached.
+    monkeypatch.setattr('backtracking_llm.decision.CycleRepetition.__call__',
+                        lambda *_: 1)
+
+    output = run('--cycle-repetition')
+
+    settings, _ = read_answers(tmp_path)
+    assert settings['operator'].startswith('CycleRepetition(')
+    assert re.search(
+        r'3 answers, 20 tokens on average, 3 unfinished, [1-9]\d* tokens '
+        r'removed', output)
+
+
+def test_chosen_benchmarks_skip_the_speed_test(run):
+    output = run('--benchmarks', 'arithmetic')
+
+    assert 'same text' not in output
+    assert not re.search('^batch size', output, re.MULTILINE)
+    assert 'arithmetic, batch size 3: 3 answers' in output
 
 
 def test_speed_does_not_include_loading_questions(monkeypatch, run,
@@ -116,7 +178,7 @@ def test_stops_at_first_batch_size_that_does_not_fit(monkeypatch, run):
 
     assert 'out of memory at batch size 2' in output
     assert 'batch size 4' not in output
-    assert 'arithmetic, batch size 1: 3 answers' in output
+    assert 'arithmetic, batch size 3: 3 answers' in output
 
 
 def test_long_answers_can_need_smaller_batches(monkeypatch, run):

@@ -222,3 +222,6 @@ experiment.yaml
 prompts.txt
 rl_config.yaml
 test_rl_output
+
+# Output of scripts/check_gpu.py
+/logs/

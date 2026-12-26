@@ -43,8 +43,9 @@ wrong answers.
     Every prompt backtracks independently.
 -   Support for models with sliding window, recurrent and convolutional layers,
     such as Qwen3.5.
--   `CycleRepetition` operator, which stops loops of any length, and
-    `WindowedSurprisal` operator, which removes unlikely spans of tokens.
+-   `CycleRepetition` operator, which stops loops that repeat up to 1,024
+    tokens, and `WindowedSurprisal` operator, which removes unlikely spans of
+    tokens.
 -   Generation options `top_p`, `seed`, `think_end_token` and
     `max_backtracks_per_position`, and the CLI option `--top-p`.
 -   Benchmark options `apply_chat_template`, `enable_thinking`,

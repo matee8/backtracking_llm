@@ -550,7 +550,7 @@ class CycleRepetition:
     """
     max_repetitions: int = 3
     min_loop_length: int = 32
-    max_cycle_length: int = 256
+    max_cycle_length: int = 1024
 
     def __post_init__(self) -> None:
         """Checks the arguments and creates the internal state."""
@@ -572,7 +572,11 @@ class CycleRepetition:
         """
         self._tokens.append(token)
 
-        for cycle_length in range(1, self.max_cycle_length + 1):
+        longest = min(self.max_cycle_length, len(self._tokens) - 1)
+        for cycle_length in range(1, longest + 1):
+            # Rules out most lengths without the slower check below.
+            if self._tokens[-1 - cycle_length] != token:
+                continue
             min_repeated = max(self.max_repetitions * cycle_length,
                                self.min_loop_length - cycle_length)
             if self._repeats(cycle_length, min_repeated):
@@ -593,8 +597,8 @@ class CycleRepetition:
         tokens = self._tokens
         if len(tokens) < cycle_length + n_tokens:
             return False
-        return (tokens[-1] == tokens[-1 - cycle_length] and tokens[-n_tokens:]
-                == tokens[-n_tokens - cycle_length:-cycle_length])
+        return (tokens[-n_tokens:] == tokens[-n_tokens -
+                                             cycle_length:-cycle_length])
 
     def _count_repeated(self, cycle_length: int) -> int:
         """Counts the latest tokens that equal the one a cycle before."""

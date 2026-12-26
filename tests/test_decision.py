@@ -435,7 +435,7 @@ OPERATOR_TEST_CASES = [
     (CycleRepetition, {
         'max_repetitions': 3,
         'min_loop_length': 32,
-        'max_cycle_length': 256
+        'max_cycle_length': 1024
     }, {
         'max_repetitions': 2,
         'min_loop_length': 16,
@@ -634,6 +634,15 @@ def test_cycle_repetition_ignores_cycles_longer_than_maximum():
 
     assert not any(feed_tokens(op, 'abcd' * 3))
     assert any(feed_tokens(op, 'xyz' * 2))
+
+
+def test_cycle_repetition_finds_cycles_of_1024_tokens_by_default():
+    cycle = [str(i) for i in range(1024)]
+
+    results = feed_tokens(CycleRepetition(), cycle * 4)
+
+    assert not any(results[:-1])
+    assert results[-1] == 3 * 1024
 
 
 def test_cycle_repetition_ignores_interrupted_loops():

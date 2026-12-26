@@ -51,8 +51,8 @@ wrong answers.
     `think_end_token`, `batch_size`, `seed` and `samples`, which selects
     questions by number.
 -   Benchmarks save every finished response, so an interrupted run can continue.
-    The files also contain the reasoning, the number of tokens and whether the
-    token limit cut the response off.
+    The files also contain the reasoning, the number of tokens and backtracks,
+    and whether the token limit cut the response off.
 -   Benchmark tasks `ifbench` and `livecodebench_v6`, which save responses for
     the official scorers.
 -   Loading models in 4 bits for benchmarks with `bitsandbytes`.

@@ -45,11 +45,14 @@ class GenerationResult:
             special tokens, but not tokens that were removed.
         n_tokens: The number of tokens in `full_text`.
         reached_limit: Whether the text was cut off by `max_new_tokens`.
+        n_backtracks: How often tokens were removed. Ignored requests to
+            backtrack do not count.
     """
     text: str
     full_text: str
     n_tokens: int
     reached_limit: bool
+    n_backtracks: int
 
 
 class GenerationSession:
@@ -312,12 +315,13 @@ class GenerationSession:
 
     def get_result(self) -> GenerationResult:
         """Returns the generated text and how it was generated."""
-        return GenerationResult(text=self.get_decoded_text(),
-                                full_text=self.tokenizer.decode(
-                                    self._input_ids[0, self.prompt_length:]),
-                                n_tokens=self._generated_token_count,
-                                reached_limit=(self._reached_limit() and
-                                               not self._ended_itself()))
+        return GenerationResult(
+            text=self.get_decoded_text(),
+            full_text=self.tokenizer.decode(
+                self._input_ids[0, self.prompt_length:]),
+            n_tokens=self._generated_token_count,
+            reached_limit=(self._reached_limit() and not self._ended_itself()),
+            n_backtracks=sum(self._backtracks_per_position.values()))
 
     def __repr__(self) -> str:
         """Returns a developer-friendly representation of the session state."""

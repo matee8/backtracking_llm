@@ -60,7 +60,7 @@ def test_unfinished_thinking_is_saved(tmp_path):
     path = tmp_path / 'log.jsonl'
     log = ResponseLog(path, SETTINGS)
 
-    log.add({'prompt': 'x'}, GenerationResult('', '<think>Wait', 2, True))
+    log.add({'prompt': 'x'}, GenerationResult('', '<think>Wait', 2, True, 3))
 
     assert json.loads(path.read_text(encoding='utf-8').splitlines()[1]) == {
         'request': {
@@ -69,7 +69,8 @@ def test_unfinished_thinking_is_saved(tmp_path):
         'response': '',
         'full_text': '<think>Wait',
         'n_tokens': 2,
-        'reached_limit': True
+        'reached_limit': True,
+        'n_backtracks': 3
     }
     assert log.get({'prompt': 'x'}) == ''
 

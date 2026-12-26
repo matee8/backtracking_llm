@@ -65,7 +65,7 @@ def make_result():
     """Creates the result of a generation without thinking."""
 
     def make(text, reached_limit=False):
-        return GenerationResult(text, text, len(text), reached_limit)
+        return GenerationResult(text, text, len(text), reached_limit, 0)
 
     return make
 

@@ -932,7 +932,21 @@ def test_result_contains_thinking(mock_model):
         text='bUser',
         full_text='a<special> bUser',
         n_tokens=5,
-        reached_limit=False)
+        reached_limit=False,
+        n_backtracks=1)
+
+
+def test_ignored_backtracks_are_not_counted(mock_model):
+    session = scripted_session(mock_model,
+                               byte_level_tokenizer(), [*b'abc'],
+                               stop_sequences=[],
+                               max_backtracks_per_position=1)
+    session.backtrack(1)
+    for _ in range(2):
+        session.step()
+        session.backtrack(1)
+
+    assert session.get_result().n_backtracks == 1
 
 
 @pytest.mark.parametrize('token_ids, reached_limit', [

@@ -65,7 +65,8 @@ class ResponseLog:
             'response': result.text,
             'full_text': result.full_text,
             'n_tokens': result.n_tokens,
-            'reached_limit': result.reached_limit
+            'reached_limit': result.reached_limit,
+            'n_backtracks': result.n_backtracks
         })
         self._responses[self._key(request)] = result.text
 

@@ -8,7 +8,7 @@ and this project adheres to
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-24
+## [0.4.0] - 2026-12-26
 
 **Repeat benchmarks from earlier versions.** They ignored the configured
 `temperature`, `top_k` and `backtrack_every_n`, and always sampled with a

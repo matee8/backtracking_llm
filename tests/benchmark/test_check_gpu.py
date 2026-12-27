@@ -1,5 +1,6 @@
 """Runs the script for checking a GPU with a tiny model on the CPU."""
 
+import dataclasses
 import importlib.util
 import json
 import pathlib
@@ -11,6 +12,7 @@ import torch
 from transformers import AutoTokenizer
 
 from backtracking_llm.benchmark import tasks
+from backtracking_llm.benchmark.evaluator import Evaluator
 from backtracking_llm.generation import Generator
 
 # pylint: disable=missing-function-docstring
@@ -83,6 +85,23 @@ def limit_memory(monkeypatch, is_too_large):
         return stream_batch(self, prompts, batch_size, *args, **kwargs)
 
     monkeypatch.setattr(Generator, 'stream_batch', stream)
+
+
+def answer_two(monkeypatch):
+    """Replaces every answer with 2, which is only correct for `1 + 1 =`."""
+    stream_batch = Generator.stream_batch
+
+    def stream(*args, **kwargs):
+        for i, result in stream_batch(*args, **kwargs):
+            yield i, dataclasses.replace(result, text='2')
+
+    monkeypatch.setattr(Generator, 'stream_batch', stream)
+
+
+def read_samples(directory):
+    """Returns the scored answers of each task in the only file of a run."""
+    path, = directory.glob('logs/tiny_*/arithmetic_batch4_results.json')
+    return json.loads(path.read_text())['samples']
 
 
 @pytest.mark.usefixtures('endless_answers')
@@ -193,3 +212,43 @@ def test_long_answers_can_need_smaller_batches(monkeypatch, run):
 
     assert 'out of memory at batch size 4' in output
     assert 'arithmetic, batch size 2: 3 answers' in output
+
+
+def test_saves_and_counts_correct_answers(monkeypatch, run, tmp_path):
+    answer_two(monkeypatch)
+
+    output = run('--benchmarks', 'arithmetic')
+
+    samples = read_samples(tmp_path)['arithmetic']
+    assert [sample['exact_match'] for sample in samples] == [1, 0, 0]
+    assert [sample['filtered_resps'] for sample in samples] == [['2']] * 3
+    assert output.endswith(', 1 of 3 correct\n')
+
+
+def test_counts_correct_answers_of_every_task_in_a_group(monkeypatch, run):
+    answer_two(monkeypatch)
+    evaluate = Evaluator.run
+
+    def evaluate_group(*args):
+        results = evaluate(*args)
+        # The results of MMLU-Pro have an entry for each of its tasks.
+        samples = results['samples'].pop('arithmetic')
+        results['samples'] = {'first': samples, 'second': samples}
+        return results
+
+    monkeypatch.setattr(Evaluator, 'run', evaluate_group)
+
+    output = run('--benchmarks', 'arithmetic')
+
+    assert output.endswith(', 2 of 6 correct\n')
+
+
+def test_exported_tasks_are_not_scored(monkeypatch, run, tmp_path,
+                                       arithmetic_task):
+    monkeypatch.setitem(arithmetic_task, 'metric_list',
+                        tasks.EXPORTED_TASKS['ifbench']['metric_list'])
+
+    output = run('--benchmarks', 'arithmetic')
+
+    assert len(read_samples(tmp_path)['arithmetic']) == 3
+    assert output.endswith(', not scored\n')

@@ -1,7 +1,7 @@
 """Measures how fast a model runs on this GPU, how much memory it needs, and how
 long its answers are, to plan the benchmarks.
 
-The answers are saved in `logs`.
+The answers and their scores are saved in `logs`.
 
 Examples:
     python scripts/check_gpu.py qwen3.5-2b
@@ -12,6 +12,7 @@ import argparse
 import copy
 import datetime
 import gc
+import json
 import os
 import pathlib
 import time
@@ -212,11 +213,25 @@ def get_logit_gap(generator: Generator, text: str,
     return None
 
 
+def count_correct(results: Dict[str, Any]) -> str:
+    """Describes how many answers are correct.
+
+    The official tools score the tasks that have the metric `bypass`.
+    """
+    # MMLU-Pro has samples for each of its tasks. None of the benchmarks has
+    # several filters, for which lm-eval would repeat every question.
+    samples = [s for task in results['samples'].values() for s in task]
+    if samples[0]['metrics'] == ['bypass']:
+        return 'not scored'
+    n_correct = sum(sample[sample['metrics'][0]] == 1 for sample in samples)
+    return f'{n_correct} of {len(samples)} correct'
+
+
 def measure_answers(generator: Generator, temperature: float, task: Any,
                     n_questions: int, thinking: bool,
                     operator: Optional[Operator], output_dir: pathlib.Path,
                     batch_size: int) -> None:
-    """Saves real answers, and prints their length, speed and peak memory."""
+    """Saves real answers and their scores, and prints a summary."""
     counter = CountTokens(operator)
     path = output_dir / f'{task}_batch{batch_size}.jsonl'
     response_log = ResponseLog(path, {
@@ -224,7 +239,7 @@ def measure_answers(generator: Generator, temperature: float, task: Any,
         'operator': repr(operator)
     })
     torch.cuda.reset_peak_memory_stats()
-    Evaluator(
+    results = Evaluator(
         EvaluationConfig(tasks=[task],
                          limit=n_questions,
                          apply_chat_template=True,
@@ -239,6 +254,9 @@ def measure_answers(generator: Generator, temperature: float, task: Any,
                              response_log)
     # Loading the questions can take minutes, so it is not counted.
     seconds = time.perf_counter() - counter.start_times[0]
+    results_path = path.with_name(f'{path.stem}_results.json')
+    with open(results_path, 'w', encoding='utf-8') as f:
+        json.dump(results, f, indent=4, default=str)
     lengths = [
         generated - removed
         for generated, removed in zip(counter.n_generated, counter.n_removed)
@@ -251,7 +269,7 @@ def measure_answers(generator: Generator, temperature: float, task: Any,
         f'{sum(lengths) / len(lengths):.0f} tokens on average, '
         f'{n_unfinished} unfinished, {sum(counter.n_removed)} tokens removed, '
         f'{sum(counter.n_generated) / seconds:.0f} tokens/s, '
-        f'{describe_memory()}',
+        f'{describe_memory()}, {count_correct(results)}',
         flush=True)
 
 

@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-27
+
 ### Fixed
 
 -   With `apply_chat_template`, the tasks `aime24` and `aime25` now ask for the
@@ -195,7 +197,7 @@ wrong answers.
 - Stateless `ChatPipeline` for easy, multi-turn conversational interactions.
 - Interactive `backtracking-llm` CLI for local-first chatting.
 
-[Unreleased]: https://github.com/matee8/backtracking_llm/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/matee8/backtracking_llm/compare/v0.4.1...HEAD
 [0.1.0]: https://github.com/matee8/backtracking_llm/releases/tag/v0.1.0
 [0.2.0]: https://github.com/matee8/backtracking_llm/releases/tag/v0.2.0
 [0.2.1]: https://github.com/matee8/backtracking_llm/releases/tag/v0.2.1
@@ -203,3 +205,4 @@ wrong answers.
 [0.3.0]: https://github.com/matee8/backtracking_llm/releases/tag/v0.3.0
 [0.3.1]: https://github.com/matee8/backtracking_llm/releases/tag/v0.3.1
 [0.4.0]: https://github.com/matee8/backtracking_llm/releases/tag/v0.4.0
+[0.4.1]: https://github.com/matee8/backtracking_llm/releases/tag/v0.4.1

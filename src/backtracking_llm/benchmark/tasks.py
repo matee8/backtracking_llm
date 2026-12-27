@@ -1,6 +1,7 @@
-"""Benchmarks whose responses are scored by their official tools.
+"""Benchmarks that lm-eval does not define, or not in a form that works.
 
-lm-eval generates the responses, but does not score them.
+lm-eval scores the AIME tasks. The responses of the others are scored by their
+official tools.
 """
 
 import json
@@ -10,6 +11,7 @@ from typing import Any, Dict
 
 import datasets
 import huggingface_hub
+from lm_eval.tasks.aime import utils as aime_utils
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +107,45 @@ EXPORTED_TASKS: Dict[str, Dict[str, Any]] = {
             'metric': 'bypass'
         }],
     },
+}
+
+
+def _build_aime_task(name: str, dataset_path: str, split: str, problem: str,
+                     answer: str) -> Dict[str, Any]:
+    """Builds an AIME task that asks for the format that its scorer expects.
+
+    The definition is complete, because lm-eval does not add the missing
+    settings of its own task with the same name.
+    """
+    return {
+        'task': name,
+        'dataset_path': dataset_path,
+        'test_split': split,
+        'output_type': 'generate_until',
+        'num_fewshot': 0,
+        'doc_to_text':
+            f'{problem}\n\nPlease reason step by step, and put your final '
+            'answer within \\boxed{}.',
+        'doc_to_target': answer,
+        'process_results': aime_utils.process_results,
+        'generation_kwargs': {
+            'until': []
+        },
+        'metric_list': [{
+            'metric': 'exact_match'
+        }],
+    }
+
+
+# Replace the tasks of lm-eval when a chat template is used. Their scorer looks
+# for `\boxed{}`, but their prompts do not ask for it.
+CHAT_TASKS: Dict[str, Dict[str, Any]] = {
+    'aime24':
+        _build_aime_task('aime24', 'Maxwell-Jia/AIME_2024', 'train',
+                         '{{Problem}}', '{{Answer}}'),
+    'aime25':
+        _build_aime_task('aime25', 'math-ai/aime25', 'test', '{{problem}}',
+                         '{{answer}}'),
 }
 
 

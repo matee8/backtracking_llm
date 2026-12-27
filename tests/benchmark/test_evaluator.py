@@ -1,9 +1,15 @@
 # pylint: disable=missing-module-docstring
+# pylint: disable=redefined-outer-name
 
 import dataclasses
+import functools
+from pathlib import Path
 from unittest.mock import MagicMock
 
+import datasets
+import lm_eval.evaluator
 import pytest
+from lm_eval.tasks import TaskManager
 
 from backtracking_llm.benchmark.config import EvaluationConfig, GenerationConfig
 from backtracking_llm.benchmark.evaluator import Evaluator
@@ -129,10 +135,11 @@ def test_task_without_selected_questions_raises(mock_generator: MagicMock,
     mock_generator.stream_batch.assert_not_called()
 
 
-def test_chat_template_and_thinking_are_applied(mock_generator: MagicMock,
-                                                arithmetic_task):
+@pytest.fixture
+def chat_generator(mock_generator: MagicMock) -> MagicMock:
+    """A generator whose tokenizer has a chat template."""
 
-    def apply_chat_template(messages, enable_thinking, **_):
+    def apply_chat_template(messages, enable_thinking=None, **_):
         question = messages[-1]['content']
         return f'<user>{question}<thinking={enable_thinking}>'
 
@@ -140,15 +147,20 @@ def test_chat_template_and_thinking_are_applied(mock_generator: MagicMock,
         apply_chat_template)
     mock_generator.tokenizer.chat_template = 'template'
     mock_generator.tokenizer.name_or_path = 'tokenizer'
+    return mock_generator
+
+
+def test_chat_template_and_thinking_are_applied(chat_generator: MagicMock,
+                                                arithmetic_task):
     eval_config = EvaluationConfig(tasks=[arithmetic_task],
                                    apply_chat_template=True,
                                    enable_thinking=True,
                                    think_end_token='</think>')
 
-    Evaluator(eval_config).run(mock_generator, GenerationConfig())
+    Evaluator(eval_config).run(chat_generator, GenerationConfig())
 
-    prompts = mock_generator.stream_batch.call_args.args[0]
-    settings = mock_generator.stream_batch.call_args.kwargs
+    prompts = chat_generator.stream_batch.call_args.args[0]
+    settings = chat_generator.stream_batch.call_args.kwargs
     assert prompts == [
         f'<user>{question}<thinking=True>' for question in ('1 + 1 =',
                                                             '1 + 2 =',
@@ -156,3 +168,113 @@ def test_chat_template_and_thinking_are_applied(mock_generator: MagicMock,
                                                             '1 + 4 =')
     ]
     assert settings['think_end_token'] == '</think>'
+
+
+@pytest.fixture
+def registered_tasks(monkeypatch):
+    """Lets lm-eval find its own AIME and MMLU-Pro tasks."""
+    directory = Path(lm_eval.tasks.__file__).parent
+    monkeypatch.setattr(
+        lm_eval.evaluator, 'TaskManager',
+        functools.partial(
+            TaskManager,
+            include_defaults=False,
+            include_path=[directory / 'aime', directory / 'mmlu_pro']))
+
+
+def test_stop_texts_are_only_used_without_chat_template(
+        chat_generator: MagicMock, make_result, arithmetic_task):
+    answer = 'Question: what is 1 + 1? It is 2.'
+    chat_generator.stream_batch.side_effect = lambda prompts, **_: (
+        (i, make_result(answer)) for i in range(len(prompts)))
+
+    # The chat run comes first, to check that it does not change the task.
+    for apply_chat_template, stop_sequences, response in ((True, [], answer),
+                                                          (False, ['Question:'],
+                                                           '')):
+        results = Evaluator(
+            EvaluationConfig(tasks=[arithmetic_task],
+                             apply_chat_template=apply_chat_template)).run(
+                                 chat_generator, GenerationConfig())
+
+        settings = chat_generator.stream_batch.call_args.kwargs
+        assert settings['stop_sequences'] == stop_sequences
+        assert [
+            sample['filtered_resps']
+            for sample in results['samples']['arithmetic']
+        ] == [[response]] * 4
+
+
+@pytest.mark.usefixtures('registered_tasks')
+@pytest.mark.parametrize('apply_chat_template, score', [(True, 1), (False, 0)])
+def test_stop_texts_of_tasks_in_a_group(monkeypatch, chat_generator: MagicMock,
+                                        make_result, apply_chat_template,
+                                        score):
+    categories = ('biology', 'business', 'chemistry', 'computer science',
+                  'economics', 'engineering', 'health', 'history', 'law',
+                  'math', 'other', 'philosophy', 'physics', 'psychology')
+    dataset = datasets.Dataset.from_list([{
+        'question': 'Which one?',
+        'options': ['this', 'that'],
+        'answer': 'B',
+        'category': category,
+        'cot_content': "A: Let's think step by step. The answer is (B)."
+    } for category in categories])
+    monkeypatch.setattr(
+        datasets, 'load_dataset', lambda *_, **__: datasets.DatasetDict({
+            'test': dataset,
+            'validation': dataset
+        }))
+    chat_generator.stream_batch.side_effect = lambda prompts, **_: (
+        (i, make_result('Question: which one? The answer is (B).'))
+        for i in range(len(prompts)))
+
+    results = Evaluator(
+        EvaluationConfig(tasks=['mmlu_pro'],
+                         apply_chat_template=apply_chat_template)).run(
+                             chat_generator, GenerationConfig())
+
+    assert len(results['samples']) == len(categories)
+    assert Evaluator.extract_primary_score(results, 'mmlu_pro') == score
+
+
+@pytest.mark.usefixtures('registered_tasks')
+@pytest.mark.parametrize('apply_chat_template, prompt', [
+    (True, '<user>Find $\\frac{y}{2}$.\n\nPlease reason step by step, and put '
+     'your final answer within \\boxed{}.<thinking=None>'),
+    (False, 'Question: Find $\\frac{y}{2}$.\nAnswer:'),
+])
+@pytest.mark.parametrize(
+    'task, dataset_path, split, problem_key, answer_key',
+    [('aime24', 'Maxwell-Jia/AIME_2024', 'train', 'Problem', 'Answer'),
+     ('aime25', 'math-ai/aime25', 'test', 'problem', 'answer')])
+def test_aime_asks_only_chat_models_for_boxed_answer(
+        monkeypatch, chat_generator: MagicMock, make_result, task, dataset_path,
+        split, problem_key, answer_key, apply_chat_template, prompt):
+
+    def load_dataset(path, **_):
+        assert path == dataset_path
+        return datasets.DatasetDict({
+            split:
+                datasets.Dataset.from_list([{
+                    problem_key: 'Find $\\frac{y}{2}$.',
+                    answer_key: '70'
+                }] * 2)
+        })
+
+    monkeypatch.setattr(datasets, 'load_dataset', load_dataset)
+    chat_generator.stream_batch.side_effect = lambda *_, **__: enumerate([
+        make_result('So $x = 7$ or $70$.\n\n**Answer:** $\\boxed{70}$'),
+        make_result('The answer is $\\boxed{71}$.')
+    ])
+
+    results = Evaluator(
+        EvaluationConfig(tasks=[task],
+                         samples={task: [0, 1]},
+                         apply_chat_template=apply_chat_template)).run(
+                             chat_generator, GenerationConfig())
+
+    assert chat_generator.stream_batch.call_args.args[0] == [prompt] * 2
+    assert [sample['exact_match'] for sample in results['samples'][task]
+           ] == [1, 0]
+    assert Evaluator.extract_primary_score(results, task) == 0.5

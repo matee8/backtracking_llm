@@ -1,5 +1,6 @@
 """Provides a stateless wrapper for runnning lm-eval."""
 
+import copy
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -99,11 +100,20 @@ class Evaluator:
                 generation_config.max_backtracks_per_position,
         }
 
+        own_tasks = dict(tasks.EXPORTED_TASKS)
+        if self.config.apply_chat_template:
+            own_tasks.update(tasks.CHAT_TASKS)
+            # Chat models end their answers themselves, and may write a stop
+            # text such as `Question:` while they reason.
+            gen_kwargs['until'] = []
+
         results = lm_eval.simple_evaluate(
             model=lm,
+            # Tasks are copied, because lm-eval writes `gen_kwargs` into them.
             tasks=[
-                tasks.EXPORTED_TASKS.get(task, task)
-                if isinstance(task, str) else task for task in self.config.tasks
+                copy.deepcopy(
+                    own_tasks.get(task, task) if isinstance(task, str) else task
+                ) for task in self.config.tasks
             ],
             limit=self.config.limit,
             samples=samples,

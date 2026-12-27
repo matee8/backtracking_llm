@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+-   With `apply_chat_template`, the tasks `aime24` and `aime25` now ask for the
+    answer in `\boxed{}`. Correct answers in other formats were scored as
+    wrong.
+-   With `apply_chat_template`, benchmarks no longer stop at the stop texts of a
+    task. Answers of chat models that contained "Question:" were cut off.
+
 ## [0.4.0] - 2026-12-26
 
 **Repeat benchmarks from earlier versions.** They ignored the configured

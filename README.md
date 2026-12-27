@@ -322,7 +322,7 @@ comparison below only uses the prompts that were answered.
 Then compare the finished runs with the baseline of the same model:
 
 ```bash
-python scripts/compare_benchmarks.py benchmark_results
+python scripts/compare_benchmarks.py benchmark_results/final
 ```
 
 It prints the difference for each operator with a 95% interval. An interval that
@@ -342,8 +342,8 @@ python scripts/run_benchmarks.py thinking
 ```
 
 Run a command again to continue after an interruption, or to retry failed jobs.
-Compare each phase on its own, because the comparison does not tell runs with
-and without thinking apart.
+Compare each phase on its own. The comparison stops with an error if a directory
+contains several phases, or the same answer twice.
 
 With `--baseline-only`, a phase runs without operators, and `final` needs no
 chosen settings. The phase `validate` runs IFEval, to compare with published

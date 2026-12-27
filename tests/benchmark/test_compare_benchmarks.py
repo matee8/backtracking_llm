@@ -1,8 +1,10 @@
 """Compares runs that the benchmark runner saved."""
 
+import importlib
 import importlib.util
 import json
 import pathlib
+import shutil
 from unittest.mock import patch
 
 import datasets
@@ -62,8 +64,8 @@ def run_benchmark(mock_generator, make_result, tmp_path):
 def get_rows(script, monkeypatch, capsys, tmp_path):
     """Runs the script and returns the cells of each table row."""
 
-    def run_script():
-        monkeypatch.setattr('sys.argv', ['script', str(tmp_path / 'results')])
+    def run_script(directory='results'):
+        monkeypatch.setattr('sys.argv', ['script', str(tmp_path / directory)])
         capsys.readouterr()
         script.main()
         lines = capsys.readouterr().out.splitlines()
@@ -164,6 +166,56 @@ def test_repeated_questions_are_counted_separately(monkeypatch, run_benchmark,
     run_benchmark(arithmetic_task, ['2', '...'], ['2', '2'])
 
     assert [row[5] for row in get_rows()] == ['50.0%', '0.0%']
+
+
+def test_newest_answers_of_continued_run_are_used(monkeypatch, run_benchmark,
+                                                  get_rows, arithmetic_task):
+    question = {'question': '1 + 1 =', 'answer': '2'}
+    monkeypatch.setitem(
+        arithmetic_task, 'custom_dataset',
+        lambda **_: {'test': datasets.Dataset.from_list([question] * 2)})
+    run_benchmark(arithmetic_task, ['...', '...'], ['2', '2'])
+    # The log keeps the old answers, because the settings are part of a request.
+    arithmetic_task['generation_kwargs']['until'] = ['Q:']
+    run_benchmark(arithmetic_task, ['2', '2'], ['2', '...'])
+
+    assert [row[5] for row in get_rows()] == ['0.0%', '50.0%']
+
+
+def test_several_phases_raise(run_benchmark, get_rows, arithmetic_task):
+    # Other seeds stand for other questions, so no answer appears twice.
+    run_benchmark(arithmetic_task, ['2'] * 4, ['2'] * 4, model='tune/a')
+    run_benchmark(arithmetic_task, ['2'] * 4, ['2'] * 4, 1, model='final/a')
+
+    with pytest.raises(SystemExit, match='several phases: final, tune'):
+        get_rows()
+
+
+@pytest.mark.parametrize('directory', ['results/tune', 'results/tune/a'])
+def test_single_phase_is_compared(run_benchmark, get_rows, arithmetic_task,
+                                  directory):
+    run_benchmark(arithmetic_task, ['2'] * 4, ['2'] * 4, model='tune/a')
+    run_benchmark(arithmetic_task, ['x'] * 4, ['x'] * 4, model='final/a')
+
+    assert [row[3] for row in get_rows(directory)] == ['25.0%', '25.0%']
+
+
+def test_phase_names_match_benchmark_script(monkeypatch, script):
+    monkeypatch.syspath_prepend(SCRIPT.parent)
+    run_benchmarks = importlib.import_module('run_benchmarks')
+
+    assert set(script.PHASES) == set(run_benchmarks.PHASES)
+
+
+def test_repeated_answers_raise(run_benchmark, get_rows, arithmetic_task,
+                                tmp_path):
+    run_benchmark(arithmetic_task, ['2'] * 4, ['2'] * 4, model='model')
+    shutil.copytree(tmp_path / 'results/model', tmp_path / 'results/other')
+
+    with pytest.raises(SystemExit,
+                       match='repeats an answer .*, '
+                       'arithmetic, question 0, seed 0'):
+        get_rows()
 
 
 def test_official_scores_are_read(monkeypatch, run_benchmark, get_rows):

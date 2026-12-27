@@ -2,9 +2,10 @@
 
 Reads every finished run below a directory and prints one table per model. The
 output files of the official IFBench and LiveCodeBench scorers must be next to
-the responses that they belong to.
+the responses that they belong to. Phases of `run_benchmarks.py` cannot be
+combined, because they use other questions or another thinking mode.
 
-Example: python scripts/compare_benchmarks.py benchmark_results
+Example: python scripts/compare_benchmarks.py benchmark_results/final
 """
 
 import argparse
@@ -12,6 +13,7 @@ import collections
 import dataclasses
 import json
 import pathlib
+import sys
 from typing import Any, DefaultDict, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -19,6 +21,9 @@ import numpy as np
 # Tasks that start with one of these names are reported together.
 TASK_GROUPS = ('mmlu_pro', 'aime')
 N_RESAMPLES = 10_000
+# The directories that `run_benchmarks.py` creates. Importing them from there
+# would load PyTorch.
+PHASES = ('tune', 'final', 'thinking', 'validate')
 
 # The task, the number of the question and the seed.
 Key = Tuple[str, int, int]
@@ -46,8 +51,13 @@ def read_runs(directory: pathlib.Path) -> Dict[str, Runs]:
     Returns:
         The runs of each model. Runs with other model settings, such as a
         quantized model, count as another model.
+
+    Raises:
+        SystemExit: If the runs belong to several phases, or if two runs contain
+            the same answer.
     """
     models: Dict[str, Runs] = {}
+    phases = set()
     paths = [
         *directory.rglob('baseline_results.json'),
         *directory.rglob('*_eval.json')
@@ -57,6 +67,10 @@ def read_runs(directory: pathlib.Path) -> Dict[str, Runs]:
         log_path = path.parent / 'responses' / f'{file_name}.jsonl'
         if not log_path.exists():
             continue  # The LiveCodeBench scorer uses the same ending.
+        phases.update(set(path.relative_to(directory).parts) & set(PHASES))
+        if len(phases) > 1:
+            sys.exit(f"'{directory}' contains several phases: "
+                     f"{', '.join(sorted(phases))}. Pass the directory of one.")
         settings, is_unfinished = read_responses(log_path)
         seed = settings.pop('seed')
         name = settings.pop('operator', 'baseline')
@@ -77,7 +91,12 @@ def read_runs(directory: pathlib.Path) -> Dict[str, Runs]:
             for sample in task_samples:
                 key = (task, sample['doc_id'], seed)
                 prompt = sample['arguments'][0][0]
-                run.is_unfinished[key] = is_unfinished[prompt].pop(0)
+                reached_limit = is_unfinished[prompt].pop(0)
+                if key in run.is_unfinished:
+                    sys.exit(f"'{path}' repeats an answer of another run: "
+                             f'{name}, {task}, question {key[1]}, seed {seed}. '
+                             'Pass a directory that contains only one of them.')
+                run.is_unfinished[key] = reached_limit
                 score = get_score(sample, official_scores)
                 if score is not None:
                     run.scores[key] = score
@@ -91,12 +110,18 @@ def read_responses(
     Returns:
         The settings of the run, and whether the responses to each prompt were
         cut off by the token limit. Repeated prompts are in their usual order.
+        If a run was continued with other request settings, only the newest
+        response counts.
     """
     with open(path, 'r', encoding='utf-8') as f:
         settings, *entries = map(json.loads, f)
+    newest = {
+        (entry['request']['sample'], entry['request']['prompt']):
+            entry['reached_limit'] for entry in entries
+    }
     is_unfinished = collections.defaultdict(list)
-    for entry in sorted(entries, key=lambda entry: entry['request']['sample']):
-        is_unfinished[entry['request']['prompt']].append(entry['reached_limit'])
+    for (_, prompt), reached_limit in sorted(newest.items()):
+        is_unfinished[prompt].append(reached_limit)
     return settings, is_unfinished
 
 

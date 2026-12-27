@@ -15,6 +15,7 @@ import multiprocessing
 import os
 import pathlib
 import random
+import signal
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -243,7 +244,7 @@ def run_in_process(job: BenchmarkingConfig) -> bool:
     try:
         process.join()
     finally:
-        # Only has an effect after Ctrl+C.
+        # Only has an effect after Ctrl+C or SIGTERM.
         process.terminate()
         process.join()
         if process.exitcode != 0:
@@ -303,6 +304,9 @@ def main() -> None:
     # The processes of the jobs inherit these. `check_gpu.py` explains them.
     os.environ['USE_HUB_KERNELS'] = 'NO'
     os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
+    # By default, SIGTERM ends this process at once and leaves the job running.
+    # An exception stops the job first, like Ctrl+C. 143 means SIGTERM.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     failed = run_jobs(jobs)
     if failed:
         print(f'\n{len(failed)} of {len(jobs)} jobs failed:')

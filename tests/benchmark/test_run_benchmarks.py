@@ -2,7 +2,9 @@
 
 import importlib
 import json
+import os
 import pathlib
+import signal
 import subprocess
 import sys
 
@@ -23,6 +25,19 @@ CHOSEN = {
     'qwen3.5-2b': ['ProbabilityThreshold_0.1', 'WindowedSurprisal_1.5'],
     'qwen3.5-4b': ['ProbabilityThreshold_0.05', 'WindowedSurprisal_1.5'],
 }
+# Runs the script with jobs that last until the test closes their input.
+WAITING_JOBS = """
+import os
+
+def wait(job):
+    print(os.getpid(), flush=True)
+    os.read(0, 1)
+
+if __name__ == '__main__':
+    import run_benchmarks
+    run_benchmarks.run_job = wait
+    run_benchmarks.main()
+"""
 
 
 @pytest.fixture
@@ -45,7 +60,9 @@ def run(monkeypatch, capsys, script):
         script.main()
         return capsys.readouterr().out
 
-    return run_script
+    handler = signal.getsignal(signal.SIGTERM)
+    yield run_script
+    signal.signal(signal.SIGTERM, handler)
 
 
 @pytest.fixture
@@ -301,6 +318,27 @@ def test_failed_job_does_not_stop_the_others(monkeypatch, capsys, script, run,
            ] == [False, True]
     assert pathlib.Path(
         'benchmark_results/broken/responses/baseline.jsonl').exists()
+
+
+def test_sigterm_stops_the_job_and_the_script(monkeypatch, tmp_path):
+    monkeypatch.setenv('PYTHONPATH', str(SCRIPTS))
+    path = tmp_path / 'waiting_jobs.py'
+    path.write_text(WAITING_JOBS, encoding='utf-8')
+
+    # Leaving the block closes the input, so no job outlives a failed test.
+    with subprocess.Popen([sys.executable, path, 'tune'],
+                          stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE,
+                          text=True) as process:
+        assert process.stdout.readline().startswith('[1/15] ')
+        job_id = int(process.stdout.readline())
+        process.send_signal(signal.SIGTERM)
+
+        assert process.wait(timeout=30) == 143
+        with pytest.raises(ProcessLookupError):
+            os.kill(job_id, 0)
+        # No other job was started.
+        assert process.stdout.read() == ''
 
 
 def test_jobs_ignore_dataset_descriptions_of_hugging_face(

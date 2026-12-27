@@ -1,5 +1,6 @@
 """Runs the script for the benchmarks with a tiny model on the CPU."""
 
+import hashlib
 import importlib
 import json
 import os
@@ -154,9 +155,9 @@ def test_tuning_and_final_questions_do_not_overlap(script):
 
 def test_questions_never_change(script):
     # Other questions would make saved results useless.
-    assert script.MMLU_PRO_QUESTIONS['mmlu_pro_math'][:5] == [
-        1209, 873, 0, 87, 46
-    ]
+    questions = json.dumps(script.MMLU_PRO_QUESTIONS).encode()
+    assert hashlib.sha256(questions).hexdigest() == (
+        'd622bcc6b9f361a1e94ee3172f7fd0fa1df3c0c1e4d85ac91fd135b65a71c4ad')
 
 
 @pytest.mark.parametrize('phase, model, n_jobs', [

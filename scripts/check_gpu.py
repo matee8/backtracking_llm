@@ -74,6 +74,8 @@ MODELS: Dict[str, Dict[str, Any]] = {
 BENCHMARKS = {'mmlu_pro': 1, 'aime25': 8, 'ifbench': 8, 'livecodebench_v6': 8}
 BATCH_SIZES = (1, 2, 4, 8, 16, 32)
 MAX_ANSWER_TOKENS = 8192
+TOP_K = 20
+TOP_P = 0.95
 THINK_END_TOKEN = '</think>'
 DEVICE = 'cuda'
 OUTPUT_DIR = pathlib.Path('logs')
@@ -140,6 +142,16 @@ class RemoveOnce:
 
     def backtrack(self, n_tokens: int) -> None:
         pass
+
+
+def set_environment() -> None:
+    """Sets what the models need, for this process and the ones it starts."""
+    # The optimized kernels that transformers downloads by default need a newer
+    # version of triton than torch 2.8 installs.
+    os.environ['USE_HUB_KERNELS'] = 'NO'
+    # The cache grows with every token, which splits the free memory into pieces
+    # that are too small to use. This lets PyTorch join them.
+    os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
 
 
 def describe_memory() -> str:
@@ -249,8 +261,8 @@ def measure_answers(generator: Generator, temperature: float, task: Any,
                              generator,
                              GenerationConfig(max_new_tokens=MAX_ANSWER_TOKENS,
                                               temperature=temperature,
-                                              top_k=20,
-                                              top_p=0.95), counter,
+                                              top_k=TOP_K,
+                                              top_p=TOP_P), counter,
                              response_log)
     # Loading the questions can take minutes, so it is not counted.
     seconds = time.perf_counter() - counter.start_times[0]
@@ -304,12 +316,7 @@ def main() -> None:
     args = parser.parse_args()
     model = MODELS[args.model]
 
-    # The optimized kernels that transformers downloads by default need a newer
-    # version of triton than torch 2.8 installs.
-    os.environ['USE_HUB_KERNELS'] = 'NO'
-    # The cache grows with every token, which splits the free memory into pieces
-    # that are too small to use. This lets PyTorch join them.
-    os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
+    set_environment()
     generator = Generator.from_pretrained(model['path'],
                                           device_map=DEVICE,
                                           **model['model_kwargs'])

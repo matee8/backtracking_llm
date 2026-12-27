@@ -12,7 +12,6 @@ Examples:
 import argparse
 import dataclasses
 import multiprocessing
-import os
 import pathlib
 import random
 import signal
@@ -185,8 +184,8 @@ def create_job(phase: str, model_name: str, configuration: str,
         operator_params=operator_params,
         generation=GenerationConfig(max_new_tokens=check_gpu.MAX_ANSWER_TOKENS,
                                     temperature=model['temperature'],
-                                    top_k=20,
-                                    top_p=0.95),
+                                    top_k=check_gpu.TOP_K,
+                                    top_p=check_gpu.TOP_P),
         evaluation=EvaluationConfig(
             tasks=benchmark.tasks,
             samples=benchmark.samples,
@@ -301,9 +300,7 @@ def main() -> None:
             print(describe_job(number, len(jobs), job))
         return
 
-    # The processes of the jobs inherit these. `check_gpu.py` explains them.
-    os.environ['USE_HUB_KERNELS'] = 'NO'
-    os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
+    check_gpu.set_environment()
     # By default, SIGTERM ends this process at once and leaves the job running.
     # An exception stops the job first, like Ctrl+C. 143 means SIGTERM.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))

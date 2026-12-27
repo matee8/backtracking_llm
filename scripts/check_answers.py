@@ -21,7 +21,6 @@ import argparse
 import dataclasses
 import json
 import math
-import os
 import pathlib
 import random
 import sys
@@ -350,9 +349,7 @@ def main() -> None:
     except (OSError, ValueError) as e:
         parser.error(str(e))
 
-    # `check_gpu.py` explains these.
-    os.environ['USE_HUB_KERNELS'] = 'NO'
-    os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
+    check_gpu.set_environment()
     model = AutoModelForCausalLM.from_pretrained(
         model_settings['path'],
         device_map=check_gpu.DEVICE,

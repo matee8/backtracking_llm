@@ -49,6 +49,38 @@ def read_settings(path):
     return json.loads(path.read_text(encoding='utf-8').splitlines()[0])
 
 
+def add_to_results(monkeypatch, change):
+    """Applies `change` to the results of every evaluation."""
+    evaluate = Evaluator.run
+
+    def run_and_change(*args, **kwargs):
+        results = evaluate(*args, **kwargs)
+        change(results)
+        return results
+
+    monkeypatch.setattr(Evaluator, 'run', run_and_change)
+
+
+class InterruptsWriting:
+    """Stops the program when it is converted to JSON."""
+
+    def __str__(self):
+        raise KeyboardInterrupt
+
+
+# The settings of a run, its name and its results file.
+RUNS = [
+    ({}, 'baseline', 'baseline_results.json'),
+    ({
+        'run_baseline': False,
+        'operator_to_tune': 'ProbabilityThreshold',
+        'operator_params': {
+            'min_probability': 0.05
+        }
+    }, 'ProbabilityThreshold', 'ProbabilityThreshold_eval.json'),
+]
+
+
 @pytest.mark.parametrize('operator, task, message', [
     ('Misspelled', 'task', "'Misspelled' is not a valid Operator"),
     ('ProbabilityThreshold', 'ifbench', "Cannot tune on 'ifbench'"),
@@ -130,6 +162,58 @@ def test_fixed_operator_is_compared_with_baseline(run):
                              **settings, 'operator': 'ProbabilityThreshold',
                              'operator_params': params
                          }
+
+
+@pytest.mark.parametrize('config, name, results_file', RUNS)
+def test_failed_export_leaves_no_results(monkeypatch, tmp_path, run, config,
+                                         name, results_file):
+    add_to_results(monkeypatch,
+                   lambda results: results['samples'].update({'ifbench': []}))
+    output_dir = tmp_path / 'new' / 'results'
+    # A directory with the name of the export makes writing it fail.
+    export_path = output_dir / f'{name}_ifbench.jsonl'
+    export_path.mkdir(parents=True)
+
+    with pytest.raises(IsADirectoryError):
+        run(**config)
+    assert not (output_dir / results_file).exists()
+
+    export_path.rmdir()
+    run(**config)
+    assert export_path.is_file()
+    assert (output_dir / results_file).is_file()
+
+
+@pytest.mark.parametrize('config, name, results_file', RUNS)
+def test_interrupted_write_leaves_no_results(monkeypatch, tmp_path, run, config,
+                                             name, results_file):
+    output_dir = tmp_path / 'new' / 'results'
+    with monkeypatch.context() as context:
+        add_to_results(context,
+                       lambda results: results.update(last=InterruptsWriting()))
+        with pytest.raises(KeyboardInterrupt):
+            run(**config)
+    assert not (output_dir / results_file).exists()
+
+    run(**config)
+    assert list_files(output_dir) == sorted(
+        [results_file, f'responses/{name}.jsonl'])
+    assert len(read_samples(output_dir / results_file)) == 4
+
+
+@pytest.mark.parametrize('config, name, results_file', RUNS)
+def test_interrupted_write_keeps_old_results(monkeypatch, run, config, name,
+                                             results_file):
+    del name
+    results_path = run(**config) / results_file
+    old_results = results_path.read_bytes()
+
+    add_to_results(monkeypatch,
+                   lambda results: results.update(last=InterruptsWriting()))
+    with pytest.raises(KeyboardInterrupt):
+        run(**config)
+
+    assert results_path.read_bytes() == old_results
 
 
 def test_tuning_without_baseline(monkeypatch, run):

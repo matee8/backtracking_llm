@@ -15,10 +15,15 @@ logger = logging.getLogger(__name__)
 
 
 def _save_results_json(data: Dict[str, Any], output_path: Path) -> None:
-    """Saves a dictionary to a JSON file, creating parent dirs if needed."""
+    """Saves a dictionary to a JSON file, creating parent dirs if needed.
+
+    An interrupted write never leaves an incomplete file at `output_path`.
+    """
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(output_path, 'w', encoding='utf-8') as f:
+    temporary_path = output_path.with_name(f'{output_path.name}.tmp')
+    with open(temporary_path, 'w', encoding='utf-8') as f:
         json.dump(data, f, indent=4, default=str)
+    temporary_path.replace(output_path)
     logger.info('Results saved to %s', output_path)
 
 
@@ -107,8 +112,9 @@ class BenchmarkRunner:
                                 self.config.generation,
                                 response_log=response_log)
 
-        _save_results_json(results, self._output_dir / 'baseline_results.json')
+        # The results file marks the job as finished, so it is written last.
         tasks.export_responses(results, self._output_dir, 'baseline')
+        _save_results_json(results, self._output_dir / 'baseline_results.json')
         try:
             primary_task = self.config.evaluation.tasks[0]
             score = Evaluator.extract_primary_score(results, str(primary_task))
@@ -164,5 +170,6 @@ class BenchmarkRunner:
         results = evaluator.run(self.generator, self.config.generation,
                                 operator, response_log)
 
-        _save_results_json(results, self._output_dir / f'{op_name}_eval.json')
+        # The results file marks the job as finished, so it is written last.
         tasks.export_responses(results, self._output_dir, op_name)
+        _save_results_json(results, self._output_dir / f'{op_name}_eval.json')

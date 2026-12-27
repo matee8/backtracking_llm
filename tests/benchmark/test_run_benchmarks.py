@@ -6,6 +6,7 @@ import pathlib
 import subprocess
 import sys
 
+import datasets
 import pytest
 
 from backtracking_llm.benchmark import resolution
@@ -300,6 +301,20 @@ def test_failed_job_does_not_stop_the_others(monkeypatch, capsys, script, run,
            ] == [False, True]
     assert pathlib.Path(
         'benchmark_results/broken/responses/baseline.jsonl').exists()
+
+
+def test_jobs_ignore_dataset_descriptions_of_hugging_face(
+        monkeypatch, script, tiny_job):
+    # `datasets` 3 cannot read the one of IFEval.
+    monkeypatch.setattr(datasets.config, 'USE_PARQUET_EXPORT', True)
+    seen = []
+    monkeypatch.setattr(
+        script.BenchmarkRunner, 'run',
+        lambda _: seen.append(datasets.config.USE_PARQUET_EXPORT))
+
+    script.run_job(tiny_job('baseline'))
+
+    assert seen == [False]
 
 
 def test_comparison_reads_the_results(script, tiny_job):

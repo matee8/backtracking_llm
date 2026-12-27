@@ -19,6 +19,7 @@ import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 import check_gpu
+import datasets
 
 from backtracking_llm.benchmark.config import (BenchmarkingConfig,
                                                EvaluationConfig,
@@ -225,6 +226,9 @@ def get_results_path(job: BenchmarkingConfig) -> pathlib.Path:
 
 def run_job(job: BenchmarkingConfig) -> None:
     """Runs a job in the current process."""
+    # Hugging Face describes IFEval with a data type that `datasets` 3 does not
+    # know. Without this extra description, the questions load normally.
+    datasets.config.USE_PARQUET_EXPORT = False
     BenchmarkRunner(job).run()
 
 

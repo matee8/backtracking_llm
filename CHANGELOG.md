@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+-   With `apply_chat_template`, benchmarks stop again at stop texts that cut out
+    a short answer, such as the "." of `triviaqa`. Version 0.4.1 ignored all
+    stop texts. Those that separate questions, such as "Question:", are still
+    ignored, and with `enable_thinking` all of them are.
+-   Benchmarks write their results file last and in one step. After an
+    interruption, it could be incomplete, or exist without the files for the
+    IFBench and LiveCodeBench scorers.
+
 ## [0.4.1] - 2026-12-27
 
 ### Fixed
@@ -15,9 +25,8 @@ and this project adheres to
 -   With `apply_chat_template`, the tasks `aime24` and `aime25` now ask for the
     answer in `\boxed{}`. Correct answers in other formats were scored as
     wrong.
--   With `apply_chat_template`, benchmarks no longer stop at texts that separate
-    questions, such as "Question:". Answers of chat models that contained them
-    were cut off. With `enable_thinking`, all stop texts of a task are ignored.
+-   With `apply_chat_template`, benchmarks no longer stop at the stop texts of a
+    task. Answers of chat models that contained "Question:" were cut off.
 
 ## [0.4.0] - 2026-12-26
 

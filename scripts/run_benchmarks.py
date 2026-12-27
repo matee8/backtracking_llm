@@ -6,6 +6,7 @@ continue after an interruption, or to retry failed jobs.
 Examples:
     python scripts/run_benchmarks.py tune --dry-run
     python scripts/run_benchmarks.py final --model qwen3.5-2b
+    python scripts/run_benchmarks.py final --baseline-only
 """
 
 import argparse
@@ -110,6 +111,7 @@ MMLU_PRO_TUNE = select_mmlu_pro(0, 20)
 MMLU_PRO_FINAL = select_mmlu_pro(20, 92)
 MMLU_PRO_SHORT = select_mmlu_pro(20, 40)
 IFBENCH = Benchmark('ifbench', ['ifbench'])
+IFEVAL = Benchmark('ifeval', ['ifeval'])
 AIME = Benchmark('aime', ['aime24', 'aime25'], seeds=(0, 1))
 # The newest questions come first.
 LIVECODEBENCH = Benchmark('livecodebench_v6', ['livecodebench_v6'],
@@ -132,15 +134,23 @@ PHASES: Dict[str, Dict[str, List[Benchmark]]] = {
     'thinking': {
         'qwen3.5-0.8b': [IFBENCH],
     },
+    # Qwen published IFEval scores of these models without thinking.
+    'validate': {
+        'qwen3.5-0.8b': [IFEVAL],
+        'qwen3.5-2b': [IFEVAL],
+    },
 }
 
 
-def get_configurations(phase: str, model_name: str) -> List[str]:
+def get_configurations(phase: str, model_name: str,
+                       baseline_only: bool) -> List[str]:
     """Returns the names of the configurations to run.
 
     Raises:
         ValueError: If the settings for `final` were not chosen yet.
     """
+    if baseline_only or phase == 'validate':
+        return ['baseline']
     if phase == 'tune':
         return TUNE_CONFIGURATIONS
     if phase == 'thinking':
@@ -186,8 +196,11 @@ def create_job(phase: str, model_name: str, configuration: str,
             seed=seed))
 
 
-def create_jobs(phase: str, model_names: List[str]) -> List[BenchmarkingConfig]:
-    """Creates all jobs of a phase for the given models.
+def create_jobs(phase: str,
+                model_names: List[str],
+                baseline_only: bool = False) -> List[BenchmarkingConfig]:
+    """Creates all jobs of a phase for the given models, or only those that run
+    the baseline.
 
     Raises:
         ValueError: If the settings for `final` were not chosen yet.
@@ -197,7 +210,8 @@ def create_jobs(phase: str, model_names: List[str]) -> List[BenchmarkingConfig]:
         for model_name in model_names
         for benchmark in PHASES[phase][model_name]
         for seed in benchmark.seeds
-        for configuration in get_configurations(phase, model_name)
+        for configuration in get_configurations(phase, model_name,
+                                                baseline_only)
     ]
 
 
@@ -258,6 +272,9 @@ def main() -> None:
     parser.add_argument('--model',
                         choices=check_gpu.MODELS,
                         help='only run the jobs of this model')
+    parser.add_argument('--baseline-only',
+                        action='store_true',
+                        help='only run the jobs without an operator')
     parser.add_argument('--dry-run',
                         action='store_true',
                         help='only list the jobs and whether they are finished')
@@ -270,7 +287,7 @@ def main() -> None:
                          f"for {', '.join(model_names)}")
         model_names = [args.model]
     try:
-        jobs = create_jobs(args.phase, model_names)
+        jobs = create_jobs(args.phase, model_names, args.baseline_only)
     except ValueError as e:
         parser.error(str(e))
 

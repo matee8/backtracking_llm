@@ -150,6 +150,8 @@ def test_questions_never_change(script):
     ('final', 'qwen3.5-4b', 15),
     ('final', 'nanbeige4.3-3b', 3),
     ('thinking', 'qwen3.5-0.8b', 2),
+    ('validate', 'qwen3.5-0.8b', 1),
+    ('validate', 'qwen3.5-2b', 1),
 ])
 def test_phases_have_the_planned_jobs(script, phase, model, n_jobs):
     jobs = script.create_jobs(phase, [model])
@@ -162,7 +164,7 @@ def test_phases_have_the_planned_jobs(script, phase, model, n_jobs):
 def test_every_job_has_its_own_directory(script):
     directories = {job.evaluation.output_dir for job in create_all_jobs(script)}
 
-    assert len(directories) == 53
+    assert len(directories) == 55
     assert ('benchmark_results/final/qwen3.5-2b/ProbabilityThreshold_0.1/'
             'aime_seed1') in directories
 
@@ -174,6 +176,35 @@ def test_every_job_has_valid_operator_settings(script):
         if job.operator_to_tune:
             resolution.resolve_operator_class(
                 job.operator_to_tune)(**job.operator_params)
+
+
+def test_validation_runs_the_baseline_on_all_ifeval_questions(script):
+    jobs = script.create_jobs('validate', list(script.PHASES['validate']))
+    final_job = script.create_jobs('final', ['qwen3.5-2b'])[0]
+
+    assert [job.evaluation.output_dir for job in jobs] == [
+        'benchmark_results/validate/qwen3.5-0.8b/baseline/ifeval_seed0',
+        'benchmark_results/validate/qwen3.5-2b/baseline/ifeval_seed0',
+    ]
+    for job in jobs:
+        assert job.run_baseline
+        assert job.evaluation.tasks == ['ifeval']
+        assert job.evaluation.samples is None
+        assert job.evaluation.limit is None
+        assert job.evaluation.seed == 0
+        assert job.generation == final_job.generation
+
+
+@pytest.mark.parametrize('phase', ['tune', 'final', 'thinking', 'validate'])
+def test_baseline_only_creates_the_same_baseline_jobs(script, phase):
+    models = list(script.PHASES[phase])
+
+    jobs = script.create_jobs(phase, models, baseline_only=True)
+
+    assert jobs
+    assert jobs == [
+        job for job in script.create_jobs(phase, models) if job.run_baseline
+    ]
 
 
 def test_nanbeige_uses_the_settings_chosen_for_2b(script):
@@ -223,6 +254,21 @@ def test_final_needs_chosen_settings(monkeypatch, capsys, script, run, started,
             run('final', *options)
         assert f'settings chosen for {missing}' in capsys.readouterr().err
     assert not started
+
+
+def test_baseline_only_needs_no_chosen_settings(monkeypatch, script, run,
+                                                started):
+    monkeypatch.setattr(script, 'CHOSEN_CONFIGURATIONS', {})
+    directory = 'benchmark_results/final/qwen3.5-0.8b/baseline'
+
+    output = run('final', '--baseline-only', '--dry-run')
+    assert len(output.splitlines()) == 12
+    assert not started
+
+    run('final', '--baseline-only', '--model', 'qwen3.5-0.8b')
+    assert started == [
+        f'{directory}/mmlu_pro_seed0', f'{directory}/ifbench_seed0'
+    ]
 
 
 def test_model_without_jobs_raises(capsys, run, started):

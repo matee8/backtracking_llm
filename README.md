@@ -345,6 +345,10 @@ Run a command again to continue after an interruption, or to retry failed jobs.
 Compare each phase on its own, because the comparison does not tell runs with
 and without thinking apart.
 
+With `--baseline-only`, a phase runs without operators, and `final` needs no
+chosen settings. The phase `validate` runs IFEval, to compare with published
+scores. It needs `uv pip install langdetect immutabledict`.
+
 To load a model in 4 bits, add:
 
 ```yaml

@@ -329,6 +329,22 @@ It prints the difference for each operator with a 95% interval. An interval that
 contains 0 means that the difference can be due to chance. "Unfinished" is the
 share of answers that `max_new_tokens` cut off.
 
+`scripts/run_benchmarks.py` runs our own benchmarks this way, for four small
+models on one GPU with 8 GB:
+
+```bash
+python scripts/run_benchmarks.py tune --dry-run  # only lists the jobs
+python scripts/run_benchmarks.py tune
+python scripts/compare_benchmarks.py benchmark_results/tune
+# Add the best settings to CHOSEN_CONFIGURATIONS in the script, then:
+python scripts/run_benchmarks.py final
+python scripts/run_benchmarks.py thinking
+```
+
+Run a command again to continue after an interruption, or to retry failed jobs.
+Compare each phase on its own, because the comparison does not tell runs with
+and without thinking apart.
+
 To load a model in 4 bits, add:
 
 ```yaml

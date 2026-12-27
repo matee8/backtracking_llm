@@ -215,6 +215,39 @@ def test_other_temperature_fails(run, model_path, temperature):
 
     assert status == 1
     assert abs(get_z_score(output)) > 6
+    assert 'FAILED: ' in output
+    assert 'z-score beyond 4.0 and more than 0.02 per token' in output
+
+
+def test_tiny_difference_per_token_passes(monkeypatch, run, script, model_path):
+    # Every z-score is too large, as if there were many more tokens. With so few
+    # tokens, chance alone gives differences above the normal limit.
+    monkeypatch.setattr(script, 'MAX_Z_SCORE', 0.0)
+    monkeypatch.setattr(script, 'MAX_DIFFERENCE', 0.1)
+    save_answers(model_path)
+
+    status, output = run()
+
+    assert status == 0, output
+    assert 'allowed because it is at most 0.1 per token' in output
+
+
+@pytest.mark.parametrize(
+    'n_tokens, n_impossible, z_score, difference, n_problems', [
+        (1_000_000, 0, -9.0, -0.019, 0),
+        (1_000_000, 0, -9.0, -0.021, 1),
+        (1_000_000, 0, 9.0, 0.021, 1),
+        (100, 0, 3.9, 0.3, 0),
+        (100_000, 1, 0.0, 0.0, 0),
+        (100_000, 2, 0.0, 0.0, 1),
+        (100_001, 2, 0.0, 0.0, 0),
+        (100_001, 3, 0.0, 0.0, 1),
+        (100, 2, 9.0, 0.3, 2),
+    ])
+def test_limits(script, n_tokens, n_impossible, z_score, difference,
+                n_problems):
+    assert len(script.find_problems(n_tokens, n_impossible, z_score,
+                                    difference)) == n_problems
 
 
 def test_other_model_fails(run, tmp_path):
@@ -228,12 +261,14 @@ def test_other_model_fails(run, tmp_path):
     assert get_z_score(output) < -6
 
 
-def test_impossible_token_is_reported_at_its_position(run, model_path):
+@pytest.mark.parametrize('changed, expected_status', [([2], 0), ([1, 2], 1)])
+def test_one_impossible_token_is_allowed_but_printed(run, model_path, changed,
+                                                     expected_status):
     save_answers(model_path, n_answers=4)
     generator = Generator.from_pretrained(model_path)
 
     def replace_last_token(number, entry):
-        if number != 2:
+        if number not in changed:
             return
         # Only the last token changes, so all others stay possible.
         text = entry['full_text'].removesuffix('<eos>')[:50]
@@ -248,12 +283,16 @@ def test_impossible_token_is_reported_at_its_position(run, model_path):
 
     status, output = run()
 
-    n_tokens = len(
-        json.loads(
-            PATH.read_text(encoding='utf-8').splitlines()[3])['full_text'])
-    assert status == 1
-    assert ', 1 impossible' in output
-    assert f'line 4, token {n_tokens} of {n_tokens} ' in output
+    assert status == expected_status, output
+    assert f', {len(changed)} impossible' in output
+    # Line 1 has the settings of the run.
+    lines = PATH.read_text(encoding='utf-8').splitlines()
+    lengths = {
+        n + 2: len(json.loads(lines[n + 1])['full_text']) for n in changed
+    }
+    assert any(f'worst: line {line}, token {length} of {length} ' in output
+               for line, length in lengths.items())
+    assert ('FAILED: more than 1 impossible' in output) == (status == 1)
 
 
 def test_answers_with_unknown_tokens_are_skipped(run, model_path):

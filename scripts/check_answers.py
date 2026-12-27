@@ -7,6 +7,9 @@ cache and the sampling code of this library. Two things are checked:
 - How likely the chosen tokens are, compared with what correct sampling gives on
   average. The difference is a z-score, which should be near 0.
 
+A file passes despite a few impossible tokens or a tiny difference per token,
+because rounding and text that can be split into other tokens cause those too.
+
 The exit status is 1 if a file fails.
 
 Examples:
@@ -37,12 +40,18 @@ LOGIT_MARGIN = 1.0
 # If the logits on both sides of a `top_p` of 0.95 move apart by `LOGIT_MARGIN`,
 # the probability becomes 0.98.
 MASS_MARGIN = 0.03
-# Rounding also makes the chosen tokens look slightly too unlikely. This grows
-# with the number of tokens, so a z-score below -4 from many tokens is only a
-# mistake if the difference per token is large as well. In tests with a tiny
-# model, rounding errors of 0.2 gave -0.01 per token, and a temperature of 1.25
-# instead of 1.0 gave -0.3.
+# A file fails the sampling check only if it is above both limits. The z-score
+# shows that a difference is not random, but it grows with the number of tokens,
+# so harmless rounding can move it far away from 0 as well. The largest
+# difference per token in correct answers was 0.012, and a temperature of 1.25
+# instead of 1.0 gave 0.3.
 MAX_Z_SCORE = 4.0
+MAX_DIFFERENCE = 0.02
+# One impossible token is allowed for every started group of this many tokens.
+# The same text can consist of other tokens of the same number, such as `/` and
+# `ma` or `/m` and `a`, so a token that was never generated may be checked. This
+# most likely happened once in the first 514,000 tokens.
+TOKENS_PER_IMPOSSIBLE = 100_000
 # The logits of all positions do not fit into memory. For a vocabulary of
 # 248,000 tokens, this many positions need 0.24 GiB at 32-bit.
 CHUNK_SIZE = 256
@@ -236,6 +245,26 @@ def check_answer(model: Any, answer: Answer, prompt_ids: Tensor,
           for field in dataclasses.fields(TokenStatistics)))
 
 
+def find_problems(n_tokens: int, n_impossible: int, z_score: float,
+                  difference: float) -> List[str]:
+    """Returns the reasons why a file fails, or an empty list if it passes.
+
+    Args:
+        n_tokens: The number of checked tokens.
+        n_impossible: How many of them are impossible.
+        z_score: The z-score of the log probabilities.
+        difference: Their mean difference from the expected value per token.
+    """
+    problems = []
+    n_allowed = math.ceil(n_tokens / TOKENS_PER_IMPOSSIBLE)
+    if n_impossible > n_allowed:
+        problems.append(f'more than {n_allowed} impossible')
+    if abs(z_score) > MAX_Z_SCORE and abs(difference) > MAX_DIFFERENCE:
+        problems.append(f'z-score beyond {MAX_Z_SCORE} and more than '
+                        f'{MAX_DIFFERENCE} per token')
+    return problems
+
+
 def check_file(model: Any, tokenizer: Any, path: pathlib.Path,
                limit: int) -> bool:
     """Prints a summary of a file and returns whether it passes."""
@@ -276,14 +305,25 @@ def check_file(model: Any, tokenizer: Any, path: pathlib.Path,
 
     # Without any choice between tokens, there is nothing to compare.
     z_score = deviation / math.sqrt(variance) if variance else 0.0
-    note = (', not judged because operators change which tokens remain'
-            if has_operator else '')
+    difference = deviation / n_tokens
+    note = ''
+    if has_operator:
+        note = ', not judged because operators change which tokens remain'
+    elif abs(z_score) > MAX_Z_SCORE and abs(difference) <= MAX_DIFFERENCE:
+        note = f', allowed because it is at most {MAX_DIFFERENCE} per token'
     print(f'  sampling: z-score {z_score:.2f}, log probability '
-          f'{deviation / n_tokens:+.4f} per token compared with the expected '
+          f'{difference:+.4f} per token compared with the expected '
           f'value{note}')
-    passed = not n_impossible and (has_operator or abs(z_score) <= MAX_Z_SCORE)
-    print('  passed' if passed else '  FAILED', flush=True)
-    return passed
+    problems = find_problems(n_tokens, n_impossible,
+                             0.0 if has_operator else z_score, difference)
+    if problems:
+        print(f"  FAILED: {', '.join(problems)}", flush=True)
+    elif n_impossible:
+        print(f'  passed, because {n_impossible} impossible can be chance',
+              flush=True)
+    else:
+        print('  passed', flush=True)
+    return not problems
 
 
 def main() -> None:

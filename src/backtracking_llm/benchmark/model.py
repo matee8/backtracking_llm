@@ -22,6 +22,17 @@ GENERATION_SETTINGS = ('temperature', 'top_k', 'top_p', 'backtrack_every_n',
                        'max_backtracks_per_position')
 
 
+def _separates_questions(stop_text: str) -> bool:
+    """Checks whether a stop text marks the start of another question.
+
+    Examples are `Question:`, `**Question**:`, the `Q` of BBH, and the empty
+    line that lm-eval uses if a task has no stop texts. Others, such as the `.`
+    of `triviaqa`, cut out a short answer.
+    """
+    return (stop_text.startswith('\n\n') or stop_text.rstrip('*').endswith(
+        (':', '：', 'Q')))
+
+
 @register_model('backtracking_lm')
 class BacktrackingLM(HFLM):
     """An lm-evaluation-harness model for the backtracking generator.
@@ -37,6 +48,7 @@ class BacktrackingLM(HFLM):
                  operator: Optional[Operator] = None,
                  seed: int = 0,
                  response_log: Optional[ResponseLog] = None,
+                 ignore_question_separators: bool = False,
                  **kwargs) -> None:
         """Initializes the BacktrackingLM.
 
@@ -46,6 +58,9 @@ class BacktrackingLM(HFLM):
             seed: The seed for choosing tokens.
             response_log: Where to save finished responses. Requests that it
                 already contains are not generated again.
+            ignore_question_separators: Whether to ignore stop texts such as
+                `Question:`. Chat models end their answers themselves, and may
+                write these while they reason.
             **kwargs: Additional keyword arguments to pass to the parent HFLM
                 class, such as `batch_size` and `enable_thinking`.
         """
@@ -56,6 +71,7 @@ class BacktrackingLM(HFLM):
         self._operator = operator
         self._seed = seed
         self._response_log = response_log
+        self._ignore_question_separators = ignore_question_separators
         logger.info('BacktrackingLM initialized with operator: %s', operator)
 
     def generate_until(self,
@@ -130,10 +146,16 @@ class BacktrackingLM(HFLM):
             prompt, request_kwargs = request.args
             gen_kwargs = utils.normalize_gen_kwargs(request_kwargs,
                                                     self.max_gen_toks)
+            stop_sequences = [s for s in gen_kwargs['until'] if s]
+            if self._ignore_question_separators:
+                stop_sequences = [
+                    s for s in stop_sequences if not _separates_questions(s)
+                ]
             settings = {
                 'max_new_tokens':
                     gen_kwargs['max_gen_toks'],
-                'stop_sequences': [s for s in gen_kwargs['until'] if s],
+                'stop_sequences':
+                    stop_sequences,
                 'think_end_token':
                     self.think_end_token if self.enable_thinking else None,
             }

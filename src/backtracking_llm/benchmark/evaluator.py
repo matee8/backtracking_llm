@@ -75,13 +75,15 @@ class Evaluator:
                 for task, numbers in self.config.samples.items()
             })
 
-        lm = BacktrackingLM(generator=generator,
-                            operator=operator,
-                            seed=self.config.seed,
-                            response_log=response_log,
-                            batch_size=self.config.batch_size,
-                            enable_thinking=self.config.enable_thinking,
-                            think_end_token=self.config.think_end_token)
+        lm = BacktrackingLM(
+            generator=generator,
+            operator=operator,
+            seed=self.config.seed,
+            response_log=response_log,
+            ignore_question_separators=self.config.apply_chat_template,
+            batch_size=self.config.batch_size,
+            enable_thinking=self.config.enable_thinking,
+            think_end_token=self.config.think_end_token)
 
         gen_kwargs = {
             'max_gen_toks':
@@ -103,9 +105,10 @@ class Evaluator:
         own_tasks = dict(tasks.EXPORTED_TASKS)
         if self.config.apply_chat_template:
             own_tasks.update(tasks.CHAT_TASKS)
-            # Chat models end their answers themselves, and may write a stop
-            # text such as `Question:` while they reason.
-            gen_kwargs['until'] = []
+            if self.config.enable_thinking:
+                # The answer follows an empty line after the reasoning, so the
+                # stop text `\n` of some tasks would leave it empty.
+                gen_kwargs['until'] = []
 
         results = lm_eval.simple_evaluate(
             model=lm,

@@ -1,6 +1,7 @@
 # pylint: disable=missing-module-docstring
 # pylint: disable=redefined-outer-name
 
+import copy
 import dataclasses
 import functools
 from pathlib import Path
@@ -172,17 +173,19 @@ def test_chat_template_and_thinking_are_applied(chat_generator: MagicMock,
 
 @pytest.fixture
 def registered_tasks(monkeypatch):
-    """Lets lm-eval find its own AIME and MMLU-Pro tasks."""
+    """Lets lm-eval find its own AIME, MMLU-Pro and TriviaQA tasks."""
     directory = Path(lm_eval.tasks.__file__).parent
     monkeypatch.setattr(
         lm_eval.evaluator, 'TaskManager',
         functools.partial(
             TaskManager,
             include_defaults=False,
-            include_path=[directory / 'aime', directory / 'mmlu_pro']))
+            include_path=[
+                directory / name for name in ('aime', 'mmlu_pro', 'triviaqa')
+            ]))
 
 
-def test_stop_texts_are_only_used_without_chat_template(
+def test_question_separators_are_only_used_without_chat_template(
         chat_generator: MagicMock, make_result, arithmetic_task):
     answer = 'Question: what is 1 + 1? It is 2.'
     chat_generator.stream_batch.side_effect = lambda prompts, **_: (
@@ -203,6 +206,99 @@ def test_stop_texts_are_only_used_without_chat_template(
             sample['filtered_resps']
             for sample in results['samples']['arithmetic']
         ] == [[response]] * 4
+
+
+@pytest.mark.parametrize('until, stop_sequences', [
+    (['\n', '.', ','], ['\n', '.', ',']),
+    ('.', ['.']),
+    (['Question:', '</s>', '.\n\n', '\n'], ['</s>', '.\n\n', '\n']),
+    (['Q:', '\nQ:', 'Q', '问题：', '**Question**:', '**Question:**'], []),
+    (['\n\n', '\n\n\n\n'], []),
+    ([], []),
+    (None, []),
+])
+def test_chat_template_keeps_stop_texts_of_short_answers(
+        chat_generator: MagicMock, arithmetic_task, until, stop_sequences):
+    arithmetic_task['generation_kwargs']['until'] = until
+
+    Evaluator(
+        EvaluationConfig(tasks=[arithmetic_task],
+                         apply_chat_template=True)).run(chat_generator,
+                                                        GenerationConfig())
+
+    settings = chat_generator.stream_batch.call_args.kwargs
+    assert settings['stop_sequences'] == stop_sequences
+
+
+def test_task_without_stop_texts_gets_none_from_lm_eval(
+        chat_generator: MagicMock, arithmetic_task):
+    del arithmetic_task['generation_kwargs']['until']
+
+    Evaluator(
+        EvaluationConfig(tasks=[arithmetic_task],
+                         apply_chat_template=True)).run(chat_generator,
+                                                        GenerationConfig())
+
+    settings = chat_generator.stream_batch.call_args.kwargs
+    assert settings['stop_sequences'] == []
+
+
+def test_stop_texts_are_chosen_for_each_task(chat_generator: MagicMock,
+                                             arithmetic_task):
+    short_task = copy.deepcopy(arithmetic_task)
+    short_task['task'] = 'short'
+    short_task['generation_kwargs']['until'] = ['\n']
+
+    Evaluator(
+        EvaluationConfig(tasks=[arithmetic_task, short_task],
+                         apply_chat_template=True)).run(chat_generator,
+                                                        GenerationConfig())
+
+    calls = chat_generator.stream_batch.call_args_list
+    assert [(len(call.args[0]), call.kwargs['stop_sequences']) for call in calls
+           ] == [(4, []), (4, ['\n'])]
+
+
+def test_thinking_ignores_all_stop_texts(chat_generator: MagicMock,
+                                         arithmetic_task):
+    # The answer follows an empty line, so `\n` would end it at once.
+    arithmetic_task['generation_kwargs']['until'] = ['\n', '.']
+
+    Evaluator(
+        EvaluationConfig(tasks=[arithmetic_task],
+                         apply_chat_template=True,
+                         enable_thinking=True,
+                         think_end_token='</think>')).run(
+                             chat_generator, GenerationConfig())
+
+    settings = chat_generator.stream_batch.call_args.kwargs
+    assert settings['stop_sequences'] == []
+
+
+@pytest.mark.usefixtures('registered_tasks')
+def test_triviaqa_compares_only_the_short_answer_of_chat_models(
+        monkeypatch, chat_generator: MagicMock, make_result):
+    dataset = datasets.Dataset.from_list([{
+        'question': 'What is the capital of France',
+        'answer': {
+            'aliases': ['Paris']
+        }
+    }])
+    monkeypatch.setattr(
+        datasets, 'load_dataset', lambda *_, **__: datasets.DatasetDict({
+            'train': dataset,
+            'validation': dataset
+        }))
+    chat_generator.stream_batch.side_effect = lambda *_, **__: enumerate(
+        [make_result('Paris. It is the capital of France.')])
+
+    results = Evaluator(
+        EvaluationConfig(tasks=['triviaqa'],
+                         apply_chat_template=True)).run(chat_generator,
+                                                        GenerationConfig())
+
+    scores = results['results']['triviaqa']
+    assert scores['exact_match,remove_whitespace'] == 1
 
 
 @pytest.mark.usefixtures('registered_tasks')

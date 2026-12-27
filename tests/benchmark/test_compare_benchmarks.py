@@ -182,6 +182,32 @@ def test_newest_answers_of_continued_run_are_used(monkeypatch, run_benchmark,
     assert [row[5] for row in get_rows()] == ['0.0%', '50.0%']
 
 
+def test_each_filter_of_a_task_has_its_own_rows(run_benchmark, get_rows,
+                                                arithmetic_task):
+    # Like `gsm8k`, which accepts a number anywhere or only after `####`.
+    arithmetic_task['filter_list'] = [{
+        'name':
+            name,
+        'filter': [{
+            'function': 'regex',
+            'regex_pattern': pattern
+        }, {
+            'function': 'take_first'
+        }]
+    } for name, pattern in (('strict', r'#### (\d+)'), ('flexible', r'(\d+)'))]
+    run_benchmark(arithmetic_task, ['2', '2', '2', '2...'], ['#### 2'] * 4)
+
+    rows = {(row[0], row[1]): (row[3], row[5]) for row in get_rows()}
+
+    operator = 'ProbabilityThreshold(min_probability=0.1)'
+    assert rows == {
+        ('arithmetic (strict)', 'baseline'): ('0.0%', '25.0%'),
+        ('arithmetic (strict)', operator): ('25.0%', '0.0%'),
+        ('arithmetic (flexible)', 'baseline'): ('25.0%', '25.0%'),
+        ('arithmetic (flexible)', operator): ('25.0%', '0.0%'),
+    }
+
+
 def test_several_phases_raise(run_benchmark, get_rows, arithmetic_task):
     # Other seeds stand for other questions, so no answer appears twice.
     run_benchmark(arithmetic_task, ['2'] * 4, ['2'] * 4, model='tune/a')

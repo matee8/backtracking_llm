@@ -87,16 +87,23 @@ def read_runs(directory: pathlib.Path) -> Dict[str, Runs]:
             benchmark = next((g for g in TASK_GROUPS if task.startswith(g)),
                              task)
             official_scores = read_official_scores(path.parent, file_name, task)
-            run = runs[benchmark][name]
+            # Some tasks, such as `gsm8k`, score each answer in several ways.
+            has_filters = len({sample['filter'] for sample in task_samples}) > 1
+            reached_limits: Dict[int, bool] = {}
             for sample in task_samples:
-                key = (task, sample['doc_id'], seed)
-                prompt = sample['arguments'][0][0]
-                reached_limit = is_unfinished[prompt].pop(0)
+                number = sample['doc_id']
+                if number not in reached_limits:
+                    prompt = sample['arguments'][0][0]
+                    reached_limits[number] = is_unfinished[prompt].pop(0)
+                label = (f"{benchmark} ({sample['filter']})"
+                         if has_filters else benchmark)
+                run = runs[label][name]
+                key = (task, number, seed)
                 if key in run.is_unfinished:
                     sys.exit(f"'{path}' repeats an answer of another run: "
-                             f'{name}, {task}, question {key[1]}, seed {seed}. '
+                             f'{name}, {task}, question {number}, seed {seed}. '
                              'Pass a directory that contains only one of them.')
-                run.is_unfinished[key] = reached_limit
+                run.is_unfinished[key] = reached_limits[number]
                 score = get_score(sample, official_scores)
                 if score is not None:
                     run.scores[key] = score

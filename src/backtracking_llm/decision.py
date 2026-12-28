@@ -572,7 +572,9 @@ class CycleRepetition:
         """
         self._tokens.append(token)
 
-        longest = min(self.max_cycle_length, len(self._tokens) - 1)
+        # A longer cycle cannot have been repeated often enough yet.
+        longest = min(self.max_cycle_length,
+                      len(self._tokens) // (self.max_repetitions + 1))
         for cycle_length in range(1, longest + 1):
             # Rules out most lengths without the slower check below.
             if self._tokens[-1 - cycle_length] != token:
@@ -597,8 +599,12 @@ class CycleRepetition:
         tokens = self._tokens
         if len(tokens) < cycle_length + n_tokens:
             return False
-        return (tokens[-n_tokens:] == tokens[-n_tokens -
-                                             cycle_length:-cycle_length])
+        # Most candidates already differ in the last few tokens. Comparing those
+        # first avoids copying long slices.
+        for n in (min(8, n_tokens), n_tokens):
+            if tokens[-n:] != tokens[-n - cycle_length:-cycle_length]:
+                return False
+        return True
 
     def _count_repeated(self, cycle_length: int) -> int:
         """Counts the latest tokens that equal the one a cycle before."""

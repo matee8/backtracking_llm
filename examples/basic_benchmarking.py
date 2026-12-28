@@ -38,7 +38,7 @@ def main() -> None:
 
         evaluation_config = EvaluationConfig(
             tasks=['gsm8k'],
-            num_fewshot=5,
+            num_fewshot=1,
             limit=2,
             apply_chat_template=True,
             output_dir='benchmark_example_results')

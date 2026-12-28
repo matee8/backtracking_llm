@@ -23,6 +23,11 @@ uv run --no-sync pylint src tests                      # must stay at 10.00/10
 uv run --no-sync yapf -dr src tests                    # prints nothing if clean
 ```
 
+Tool calls sent together may still run one after another. To save time, start
+independent checks in one command with `&` and `wait`, for example the tests in
+a few parts. Subagents share one machine, so avoid heavy checks in several of
+them at once, and do not measure speed next to other work.
+
 `uv run --no-sync yapf -ir src tests` fixes formatting. The project does not
 use Ruff or mypy; do not add them.
 

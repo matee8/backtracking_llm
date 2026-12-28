@@ -12,8 +12,6 @@ from backtracking_llm.rl.config import RLConfig
 from backtracking_llm.rl.data import TextFilePromptProvider
 from backtracking_llm.rl.trainers import RLTrainer
 
-# pylint: disable=broad-exception-caught
-
 
 def _setup_logging(level: int = logging.INFO) -> None:
     """Configures the root logger for the application."""

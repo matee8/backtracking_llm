@@ -1,5 +1,3 @@
-# pylint: disable=missing-module-docstring
-
 from unittest.mock import ANY, MagicMock, call
 
 import pytest
@@ -8,10 +6,6 @@ from lm_eval.api.instance import Instance
 from backtracking_llm.benchmark.model import BacktrackingLM
 from backtracking_llm.benchmark.responses import ResponseLog
 from backtracking_llm.decision import Never
-
-# pylint: disable=redefined-outer-name
-# pylint: disable=protected-access
-# pylint: disable=missing-function-docstring
 
 
 def make_request(prompt, gen_kwargs):

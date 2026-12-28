@@ -10,12 +10,16 @@ jobs:
   test-examples:
 
     runs-on: ubuntu-latest
+    env:
+      UV_TORCH_BACKEND: cpu
 
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
+    - name: Install uv
+      run: curl -LsSf https://astral.sh/uv/install.sh | sh
     - name: Install dependencies
-      run: pip install -e ".[benchmark,rl]"
+      run: uv pip install --system -e ".[benchmark,rl]"
     - name: Run basic_generation.py example
       run: python examples/basic_generation.py
     - name: Run interactive_chat.py example

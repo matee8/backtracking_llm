@@ -1,7 +1,7 @@
 """OpenAI Gym environment wrapper for backtracking generation."""
 
 import logging
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple, cast
 
 import numpy as np
 import torch
@@ -81,7 +81,7 @@ class BacktrackingEnv(Env):
         self,
         *,
         seed: Optional[int] = None,
-        options: Optional[Dict[str, Any]] = None
+        options: Optional[Dict[str, Any]] = None  # noqa: ARG002
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """Reset environment and start new generation episode.
 
@@ -137,7 +137,7 @@ class BacktrackingEnv(Env):
         # Operators only see decoded tokens, so training must use them too.
         generated_ids = self.session.token_ids[0, self.session.prompt_length:]
         recent_tokens = [
-            self.session.tokenizer.decode(token_id)
+            cast(str, self.session.tokenizer.decode(token_id))
             for token_id in generated_ids[-5:].tolist()
         ]
         observation = features.compute_observation(
@@ -165,7 +165,8 @@ class BacktrackingEnv(Env):
                     'with score %.2f', final_score)
             else:
                 final_score = float(
-                    self.judge.score(self._example, generated_text))
+                    self.judge.score(cast(Example, self._example),
+                                     generated_text))
                 logger.info('Episode end: scored %.2f', final_score)
 
         reward += final_score

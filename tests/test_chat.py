@@ -1,5 +1,3 @@
-# pylint: disable=missing-module-docstring
-
 from unittest.mock import MagicMock, ANY
 
 import pytest
@@ -7,8 +5,6 @@ import pytest
 from backtracking_llm.chat import ChatPipeline
 from backtracking_llm.decision import Operator
 from backtracking_llm.generation import Generator
-
-# pylint: disable=redefined-outer-name
 
 
 @pytest.fixture

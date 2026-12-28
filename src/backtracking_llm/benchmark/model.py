@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 from collections import Counter, defaultdict
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 from lm_eval.api.instance import Instance
 from lm_eval.api.registry import register_model
@@ -65,7 +65,7 @@ class BacktrackingLM(HFLM):
                 class, such as `batch_size` and `enable_thinking`.
         """
         super().__init__(pretrained=generator.model,
-                         tokenizer=generator.tokenizer,
+                         tokenizer=cast(Any, generator.tokenizer),
                          **kwargs)
         self._generator = generator
         self._operator = operator
@@ -128,7 +128,7 @@ class BacktrackingLM(HFLM):
 
         return [
             utils.postprocess_generated_text(
-                response,
+                cast(str, response),
                 stop=record['settings']['stop_sequences'],
                 think_end_token=None)
             for record, response in zip(records, responses)
@@ -144,8 +144,9 @@ class BacktrackingLM(HFLM):
         records = []
         for request in requests:
             prompt, request_kwargs = request.args
-            gen_kwargs = utils.normalize_gen_kwargs(request_kwargs,
-                                                    self.max_gen_toks)
+            gen_kwargs = cast(
+                Dict[str, Any],
+                utils.normalize_gen_kwargs(request_kwargs, self.max_gen_toks))
             stop_sequences = [s for s in gen_kwargs['until'] if s]
             if self._ignore_question_separators:
                 stop_sequences = [

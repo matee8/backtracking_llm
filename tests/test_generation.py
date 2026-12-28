@@ -1,5 +1,3 @@
-# pylint: disable=missing-module-docstring
-
 import json
 from unittest.mock import MagicMock, Mock, patch
 
@@ -17,10 +15,6 @@ from backtracking_llm.decision import (CycleRepetition, EntropyThreshold,
                                        ProbabilityDrop, ProbabilityMargin,
                                        ProbabilityThreshold, ProbabilityTrend,
                                        Repetition, WindowedSurprisal)
-
-# pylint: disable=redefined-outer-name
-# pylint: disable=protected-access
-# pylint: disable=missing-function-docstring
 
 
 @pytest.fixture
@@ -51,7 +45,6 @@ def mock_tokenizer():
 @pytest.fixture(scope='module')
 def tiny_model():
     torch.manual_seed(0)
-    # pylint: disable-next=unexpected-keyword-arg
     config = LlamaConfig(vocab_size=32,
                          hidden_size=16,
                          intermediate_size=32,

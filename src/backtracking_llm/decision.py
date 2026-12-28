@@ -5,8 +5,6 @@ generation process. Decision functions are callable objects that evaluate the
 model's output at a given step and return an integer value.
 """
 
-# pylint: disable=unused-argument
-
 import dataclasses
 import itertools
 import logging

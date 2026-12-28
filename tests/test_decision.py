@@ -1,5 +1,3 @@
-# pylint: disable=missing-module-docstring
-
 import pytest
 import torch
 from torch import Tensor
@@ -10,9 +8,6 @@ from backtracking_llm.decision import (CycleRepetition, Operator,
                                        ProbabilityMargin, ProbabilityThreshold,
                                        ProbabilityTrend, Repetition,
                                        WindowedSurprisal)
-
-# pylint: disable=redefined-outer-name
-# pylint: disable=missing-class-docstring
 
 
 @pytest.fixture
@@ -50,7 +45,7 @@ class TestNeverOperator:
         op = Never()
         result = op(base_logits, base_probabilities, base_position, base_token)
 
-        assert result is 0
+        assert result == 0
 
 
 class TestProbabilityThreshold:
@@ -456,12 +451,10 @@ OPERATOR_TEST_CASES = [
 class TestDunderMethods:
     """A test suite for the common dunder methods of all operators."""
 
-    # pylint: disable=unused-argument
-
     def test_repr_is_executable(self, op_class, default_args, different_args):
         op = op_class(**default_args)
 
-        reconstructed_op = eval(repr(op))  # pylint: disable=eval-used
+        reconstructed_op = eval(repr(op))
 
         assert op == reconstructed_op
 

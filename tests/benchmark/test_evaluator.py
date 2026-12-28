@@ -1,6 +1,3 @@
-# pylint: disable=missing-module-docstring
-# pylint: disable=redefined-outer-name
-
 import copy
 import dataclasses
 import functools

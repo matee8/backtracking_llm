@@ -1,8 +1,3 @@
-# pylint: disable=missing-module-docstring
-# pylint: disable=missing-function-docstring
-# pylint: disable=redefined-outer-name
-# pylint: disable=unexpected-keyword-arg
-
 import itertools
 from unittest.mock import MagicMock
 

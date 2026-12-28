@@ -1,5 +1,3 @@
-# pylint: disable=missing-module-docstring
-
 import tempfile
 import pytest
 from pathlib import Path
@@ -11,10 +9,6 @@ from backtracking_llm.rl.config import (
     RLConfig,
     TrainingConfig,
 )
-
-# pylint: disable=missing-class-docstring
-# pylint: disable=unexpected-keyword-arg
-# pylint: disable=no-value-for-parameter
 
 
 class TestJudgeConfig:

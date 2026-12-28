@@ -1,11 +1,6 @@
-# pylint: disable=missing-module-docstring
-
 import pytest
 
 from backtracking_llm.benchmark import config
-
-# pylint: disable=no-value-for-parameter
-# pylint: disable=missing-kwoa
 
 
 class TestGenerationConfig:

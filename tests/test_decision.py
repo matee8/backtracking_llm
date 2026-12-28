@@ -50,7 +50,7 @@ class TestNeverOperator:
         op = Never()
         result = op(base_logits, base_probabilities, base_position, base_token)
 
-        assert result is 0
+        assert result == 0
 
 
 class TestProbabilityThreshold:

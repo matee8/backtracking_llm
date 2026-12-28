@@ -1,12 +1,8 @@
-# pylint: disable=missing-module-docstring, missing-class-docstring, missing-function-docstring
-
 import numpy as np
 import pytest
 
 from backtracking_llm.rl.config import ShapingConfig
 from backtracking_llm.rl.rewards import RewardShaper
-
-# pylint: disable=redefined-outer-name
 
 
 @pytest.fixture
@@ -104,4 +100,4 @@ def test_reward_shaper_returns_python_float(default_config: ShapingConfig,
 
     reward = RewardShaper(default_config)(action, observation)
 
-    assert type(reward) is float  # pylint: disable=unidiomatic-typecheck
+    assert type(reward) is float

@@ -14,10 +14,6 @@ from transformers import (AutoModelForCausalLM, LlamaConfig,
 from backtracking_llm.benchmark.responses import ResponseLog
 from backtracking_llm.generation import Generator
 
-# pylint: disable=missing-function-docstring
-# pylint: disable=redefined-outer-name
-# pylint: disable=unexpected-keyword-arg
-
 SCRIPTS = pathlib.Path(__file__).parents[2] / 'scripts'
 PATH = pathlib.Path('answers.jsonl')
 # Printable ASCII characters, so that every answer can be tokenized again.

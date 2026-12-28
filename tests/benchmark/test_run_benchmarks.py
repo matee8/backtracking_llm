@@ -17,9 +17,6 @@ from backtracking_llm.benchmark.config import (BenchmarkingConfig,
                                                EvaluationConfig,
                                                GenerationConfig)
 
-# pylint: disable=missing-function-docstring
-# pylint: disable=redefined-outer-name
-
 SCRIPTS = pathlib.Path(__file__).parents[2] / 'scripts'
 CHOSEN = {
     'qwen3.5-0.8b': ['ProbabilityThreshold_0.05', 'WindowedSurprisal_2.0'],

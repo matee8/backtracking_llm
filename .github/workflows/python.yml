@@ -1,4 +1,4 @@
-name: Linting, formatting and testing
+name: Linting and formatting
 
 on:
   push:
@@ -9,6 +9,8 @@ on:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    env:
+      UV_TORCH_BACKEND: cpu
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -16,9 +18,9 @@ jobs:
       run: curl -LsSf https://astral.sh/uv/install.sh | sh
     - name: Install development environment
       run: uv pip install --system --group dev ".[benchmark,rl]"
-    - name: Run pylint
-      run: pylint src tests
-    - name: Run pytest
-      run: pytest
+    - name: Run ruff
+      run: ruff check src tests
+    - name: Run ty
+      run: ty check src
     - name: Run yapf
       run: yapf -dr src tests

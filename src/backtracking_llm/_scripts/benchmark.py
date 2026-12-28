@@ -12,8 +12,6 @@ from backtracking_llm.benchmark.config import (BenchmarkingConfig,
                                                GenerationConfig, HPOConfig)
 from backtracking_llm.benchmark.runner import BenchmarkRunner
 
-# pylint: disable=broad-exception-caught
-
 
 def _setup_logging(level: int = logging.INFO) -> None:
     """Configures the root logger for the application."""

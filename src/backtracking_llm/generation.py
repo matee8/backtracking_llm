@@ -4,13 +4,14 @@ import copy
 import dataclasses
 import logging
 from collections import Counter, defaultdict, deque
-from typing import DefaultDict, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import (DefaultDict, Iterator, List, Optional, Sequence, Set, Tuple,
+                    Union, cast)
 
 import torch
 from torch import Tensor
 from torch.nn import functional as F
 from transformers import (AutoModelForCausalLM, AutoTokenizer, PreTrainedModel,
-                          PreTrainedTokenizer)
+                          PreTrainedTokenizerBase)
 
 from backtracking_llm.cache import BatchCache, RollbackCache
 from backtracking_llm.decision import Operator
@@ -78,7 +79,7 @@ class GenerationSession:
 
     def __init__(self,
                  model: PreTrainedModel,
-                 tokenizer: PreTrainedTokenizer,
+                 tokenizer: PreTrainedTokenizerBase,
                  prompt: str,
                  operator: Optional[Operator] = None,
                  backtrack_every_n: int = 1,
@@ -309,16 +310,15 @@ class GenerationSession:
         """
         if self._answer_start is None:
             return ''
-        text = self.tokenizer.decode(self._input_ids[0, self._answer_start:],
-                                     skip_special_tokens=True)
+        text = self._decode(self._input_ids[0, self._answer_start:],
+                            skip_special_tokens=True)
         return text if self._think_end_token_id is None else text.lstrip()
 
     def get_result(self) -> GenerationResult:
         """Returns the generated text and how it was generated."""
         return GenerationResult(
             text=self.get_decoded_text(),
-            full_text=self.tokenizer.decode(
-                self._input_ids[0, self.prompt_length:]),
+            full_text=self._decode(self._input_ids[0, self.prompt_length:]),
             n_tokens=self._generated_token_count,
             reached_limit=(self._reached_limit() and not self._ended_itself()),
             n_backtracks=sum(self._backtracks_per_position.values()))
@@ -385,12 +385,12 @@ class GenerationSession:
         else:
             chosen_index = top_k_probs.argmax(dim=-1, keepdim=True)
         position = int(chosen_index.item())
-        next_token_id = top_k_indices[0, position].item()
+        next_token_id = int(top_k_indices[0, position].item())
         logger.debug('Sampled token ID: %d', next_token_id)
 
         backtrack_count = 0
         if self.operator is not None:
-            token_str = self.tokenizer.decode(next_token_id)
+            token_str = self._decode(next_token_id)
             requested_count = self.operator(top_k_logits.squeeze(0),
                                             top_k_probs.squeeze(0), position,
                                             token_str)
@@ -497,6 +497,15 @@ class GenerationSession:
 
         return False
 
+    def _decode(self,
+                token_ids: Union[int, Tensor],
+                skip_special_tokens: bool = False) -> str:
+        """Decodes one text. The tokenizer can also return several."""
+        return cast(
+            str,
+            self.tokenizer.decode(token_ids,
+                                  skip_special_tokens=skip_special_tokens))
+
     def _ends_with_stop_sequence(self) -> bool:
         """Checks the end of the output, decoding as few tokens as possible."""
         max_length = max(len(sequence) for sequence in self.stop_sequences)
@@ -504,8 +513,8 @@ class GenerationSession:
         n_tokens = max_length + 1
 
         while True:
-            text = self.tokenizer.decode(output_ids[-n_tokens:],
-                                         skip_special_tokens=True)
+            text = self._decode(output_ids[-n_tokens:],
+                                skip_special_tokens=True)
             # Starting inside a character that spans several tokens decodes to
             # replacement characters, so more tokens are needed.
             is_reliable = len(text) >= max_length and '\ufffd' not in text
@@ -527,12 +536,12 @@ class Generator:
         model: The `PreTrainedModel` used for generating token logits. Note that
             it is the user's responsibility to ensure the model is on the
             correct device.
-        tokenizer: The `PreTrainedTokenizer` for the model, for encoding prompts
-            and decoding generated sequences.
+        tokenizer: The `PreTrainedTokenizerBase` for the model, for encoding
+            prompts and decoding generated sequences.
     """
 
     def __init__(self, model: PreTrainedModel,
-                 tokenizer: PreTrainedTokenizer) -> None:
+                 tokenizer: PreTrainedTokenizerBase) -> None:
         """Initializes the Generator.
 
         Args:
@@ -674,12 +683,12 @@ class Generator:
         if 'seed' in generation_kwargs:
             raise ValueError('`seed` is not supported in batches. Use `seeds` '
                              'with one seed for each prompt')
-        if seeds is None:
-            seeds = [None] * len(prompts)
-        elif len(seeds) != len(prompts):
+        all_seeds: Sequence[Optional[int]] = ([None] * len(prompts)
+                                              if seeds is None else seeds)
+        if len(all_seeds) != len(prompts):
             raise ValueError('`seeds` must contain one seed for each prompt')
 
-        waiting = deque(enumerate(zip(prompts, seeds)))
+        waiting = deque(enumerate(zip(prompts, all_seeds)))
         operators = [
             copy.deepcopy(operator)
             for _ in range(min(batch_size, len(prompts)))
@@ -734,7 +743,7 @@ class Generator:
     def __repr__(self) -> str:
         """Returns a developer-friendly representation of the Generator."""
         try:
-            model_name = self.model.config._name_or_path
+            model_name = self.model.config._name_or_path  # noqa: SLF001
         except AttributeError:
             model_name = self.model.__class__.__name__
 
@@ -781,4 +790,4 @@ class Generator:
             model_name_or_path,
             trust_remote_code=model_kwargs.get('trust_remote_code'))
 
-        return cls(model, tokenizer)
+        return cls(model, cast(PreTrainedTokenizerBase, tokenizer))

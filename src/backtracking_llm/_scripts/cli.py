@@ -17,8 +17,6 @@ from backtracking_llm.decision import (CycleRepetition, EntropyThreshold,
 from backtracking_llm.generation import Generator
 from backtracking_llm._scripts.ui import Spinner
 
-# pylint: disable=broad-exception-caught
-
 OPERATOR_FACTORIES: Dict[str, Type[Operator]] = {
     'probability_threshold': ProbabilityThreshold,
     'entropy_threshold': EntropyThreshold,

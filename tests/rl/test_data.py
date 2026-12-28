@@ -1,5 +1,3 @@
-# pylint: disable=missing-module-docstring
-
 import random
 from pathlib import Path
 
@@ -7,8 +5,6 @@ import pytest
 
 from backtracking_llm.rl.data import (Example, PromptProvider,
                                       TextFilePromptProvider)
-
-# pylint: disable=redefined-outer-name
 
 
 @pytest.fixture

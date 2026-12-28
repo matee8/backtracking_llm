@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![PyPI version](https://badge.fury.io/py/backtracking-llm.svg)](https://badge.fury.io/py/backtracking-llm)
-[![Build Status](https://github.com/matee8/backtracking_llm/actions/workflows/python.yml/badge.svg)](https://github.com/matee8/backtracking_llm/actions/workflows/python.yml)
+[![Build Status](https://github.com/matee8/backtracking_llm/actions/workflows/minimal-supported-dependencies.yml/badge.svg)](https://github.com/matee8/backtracking_llm/actions/workflows/minimal-supported-dependencies.yml)
 
 A Python library for running large language models with a backtracking
 mechanism, allowing the model to dynamically revise and "undo" its own generated

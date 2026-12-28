@@ -1,6 +1,3 @@
-# pylint: disable=missing-module-docstring
-# pylint: disable=missing-function-docstring
-
 import pytest
 
 from backtracking_llm.benchmark.config import (EvaluationConfig,

@@ -1,7 +1,3 @@
-# pylint: disable=missing-module-docstring
-# pylint: disable=missing-function-docstring
-# pylint: disable=redefined-outer-name
-
 import csv
 import json
 from unittest.mock import patch

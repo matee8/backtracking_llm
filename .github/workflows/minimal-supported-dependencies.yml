@@ -15,6 +15,12 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
         resolution-strategy: ["highest", "lowest-direct"]
+    env:
+      # Otherwise uv uses the version in `.python-version`.
+      UV_PYTHON: ${{ matrix.python-version }}
+      # Otherwise `uv run` installs the versions in `uv.lock`.
+      UV_NO_SYNC: "1"
+      UV_TORCH_BACKEND: cpu
 
     steps:
     - uses: actions/checkout@v4
@@ -29,6 +35,6 @@ jobs:
         uv venv
         source .venv/bin/activate
     - name: Install dependencies (with ${{ matrix.resolution-strategy }} resolution)
-      run: uv pip install --group dev --resolution ${{ matrix.resolution-strategy }} --reinstall ".[benchmark,rl]"
+      run: uv pip install --group dev --resolution ${{ matrix.resolution-strategy }} --only-binary numpy --reinstall ".[benchmark,rl]"
     - name: Test with pytest
       run: uv run pytest

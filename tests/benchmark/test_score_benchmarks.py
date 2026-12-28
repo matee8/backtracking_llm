@@ -9,9 +9,6 @@ import pytest
 
 from backtracking_llm.benchmark import tasks
 
-# pylint: disable=missing-function-docstring
-# pylint: disable=redefined-outer-name
-
 SCRIPT = pathlib.Path(__file__).parents[2] / 'scripts' / 'score_benchmarks.py'
 IFBENCH_RESULTS = 'baseline_ifbench-eval_results_loose.jsonl'
 LIVECODEBENCH_RESULTS = (

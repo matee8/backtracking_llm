@@ -12,7 +12,6 @@ from backtracking_llm.benchmark.config import (BenchmarkingConfig,
 from backtracking_llm.benchmark.runner import BenchmarkRunner
 
 # This is a simple example, so we'll catch broad exceptions.
-# pylint: disable=broad-exception-caught
 
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s',
@@ -38,8 +37,8 @@ def main() -> None:
 
         evaluation_config = EvaluationConfig(
             tasks=['gsm8k'],
-            num_fewshot=5,
-            limit=5,
+            num_fewshot=1,
+            limit=2,
             apply_chat_template=True,
             output_dir='benchmark_example_results')
 

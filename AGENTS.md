@@ -19,7 +19,8 @@ uv run --no-sync pytest tests/test_cache.py -k retried # matching tests
 # All of these must pass before work is reported as done
 uv run --no-sync python -m compileall -q src
 uv run --no-sync pytest
-uv run --no-sync pylint src tests                      # must stay at 10.00/10
+uv run --no-sync ruff check src tests                  # finds mistakes
+uv run --no-sync ty check src                          # checks types
 uv run --no-sync yapf -dr src tests                    # prints nothing if clean
 ```
 
@@ -28,8 +29,8 @@ independent checks in one command with `&` and `wait`, for example the tests in
 a few parts. Subagents share one machine, so avoid heavy checks in several of
 them at once, and do not measure speed next to other work.
 
-`uv run --no-sync yapf -ir src tests` fixes formatting. The project does not
-use Ruff or mypy; do not add them.
+`uv run --no-sync yapf -ir src tests` fixes formatting. Do not use
+`ruff format`, which would reformat most files.
 
 ## Workflow
 

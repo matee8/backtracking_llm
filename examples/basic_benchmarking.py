@@ -12,7 +12,6 @@ from backtracking_llm.benchmark.config import (BenchmarkingConfig,
 from backtracking_llm.benchmark.runner import BenchmarkRunner
 
 # This is a simple example, so we'll catch broad exceptions.
-# pylint: disable=broad-exception-caught
 
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s',

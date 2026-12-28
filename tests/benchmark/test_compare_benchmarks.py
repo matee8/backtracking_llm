@@ -15,9 +15,6 @@ from backtracking_llm.benchmark.config import (BenchmarkingConfig,
                                                EvaluationConfig)
 from backtracking_llm.benchmark.runner import BenchmarkRunner
 
-# pylint: disable=missing-function-docstring
-# pylint: disable=redefined-outer-name
-
 SCRIPT = (pathlib.Path(__file__).parents[2] / 'scripts' /
           'compare_benchmarks.py')
 

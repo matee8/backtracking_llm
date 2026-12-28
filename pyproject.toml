@@ -62,10 +62,28 @@ addopts = [
     "--import-mode=importlib",
 ]
 
+[tool.ruff]
+line-length = 80
+
+[tool.ruff.lint]
+select = [
+    "A", "ARG", "B", "BLE", "D100", "D101", "D103", "E", "F", "G0", "N",
+    "PLC", "PLE", "PLW", "SLF", "W",
+]
+# Several `zip` calls stop at the shorter input, and `F` is the usual name for
+# `torch.nn.functional`.
+ignore = ["B905", "N812"]
+
+[tool.ruff.lint.per-file-ignores]
+# Operators must accept every argument, and ignore those they do not need.
+"src/backtracking_llm/**/{decision,operators}.py" = ["ARG002"]
+"tests/**" = ["ARG", "B008", "D", "SLF"]
+
 [dependency-groups]
 dev = [
     "setuptools>=80.1.0, <81.0.0",
-    "pylint>=3.0.4, <4.0.0",
+    "ruff>=0.17.8, <0.18.0",
+    "ty>=1.5.0, <2.0.0",
     "pytest>=8.0.2, <9.0.0",
     "yapf>=0.43.0",
     "pytest-cov>=6.0.0, <7.0.0",

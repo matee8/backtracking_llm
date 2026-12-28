@@ -18,7 +18,9 @@ jobs:
       run: curl -LsSf https://astral.sh/uv/install.sh | sh
     - name: Install development environment
       run: uv pip install --system --group dev ".[benchmark,rl]"
-    - name: Run pylint
-      run: pylint src tests
+    - name: Run ruff
+      run: ruff check src tests
+    - name: Run ty
+      run: ty check src
     - name: Run yapf
       run: yapf -dr src tests

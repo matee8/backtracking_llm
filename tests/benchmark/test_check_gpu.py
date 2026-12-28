@@ -15,9 +15,6 @@ from backtracking_llm.benchmark import tasks
 from backtracking_llm.benchmark.evaluator import Evaluator
 from backtracking_llm.generation import Generator
 
-# pylint: disable=missing-function-docstring
-# pylint: disable=redefined-outer-name
-
 SCRIPT = pathlib.Path(__file__).parents[2] / 'scripts' / 'check_gpu.py'
 
 

@@ -33,7 +33,7 @@ class RLTrainer:
         self.config = config
         self.generator = Generator.from_pretrained(config.model_name_or_path,
                                                    **config.model_kwargs)
-        self.generator.model.to(utils.get_device(config.device))  # type: ignore
+        self.generator.model.to(utils.get_device(config.device))
         self.generator.model.eval()
         self.judge: Judge = AnswerJudge()
         if config.judge is not None:

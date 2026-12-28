@@ -11,8 +11,6 @@ from backtracking_llm.benchmark.evaluator import Evaluator
 from backtracking_llm.benchmark.responses import ResponseLog
 from backtracking_llm.benchmark.runner import BenchmarkRunner
 
-# pylint: disable=missing-function-docstring
-
 
 def read_responses(output_dir):
     """Returns the lines of every response file, in any order."""

@@ -6,7 +6,7 @@ from typing import Any, Dict
 from pathlib import Path
 
 from backtracking_llm.benchmark import resolution, responses, tasks
-from backtracking_llm.benchmark.config import BenchmarkingConfig
+from backtracking_llm.benchmark.config import BenchmarkingConfig, HPOConfig
 from backtracking_llm.benchmark.evaluator import Evaluator
 from backtracking_llm.benchmark.hpo import HyperparameterOptimizer
 from backtracking_llm.generation import Generator
@@ -27,11 +27,12 @@ def _save_results_json(data: Dict[str, Any], output_path: Path) -> None:
     logger.info('Results saved to %s', output_path)
 
 
-def _check_operator_settings(config: BenchmarkingConfig) -> None:
+def _check_operator_settings(config: BenchmarkingConfig,
+                             operator_name: str) -> None:
     """Creates the operator with its parameters, or with both ends of the
     search space, to find invalid ones.
     """
-    operator_cls = resolution.resolve_operator_class(config.operator_to_tune)
+    operator_cls = resolution.resolve_operator_class(operator_name)
     candidates = [config.operator_params]
     if config.hpo:
         search_space = config.hpo.search_space
@@ -44,7 +45,7 @@ def _check_operator_settings(config: BenchmarkingConfig) -> None:
         try:
             operator_cls(**params)
         except (TypeError, ValueError) as e:
-            raise ValueError(f'{config.operator_to_tune} does not accept '
+            raise ValueError(f'{operator_name} does not accept '
                              f'{params}: {e}') from e
 
 
@@ -64,7 +65,7 @@ class BenchmarkRunner:
         """
         # Fail before the model is loaded and the baseline has run.
         if config.operator_to_tune:
-            _check_operator_settings(config)
+            _check_operator_settings(config, config.operator_to_tune)
             primary_task = str(config.evaluation.tasks[0])
             if config.hpo and primary_task in tasks.EXPORTED_TASKS:
                 raise ValueError(f"Cannot tune on '{primary_task}', because "
@@ -95,9 +96,9 @@ class BenchmarkRunner:
 
         if self.config.operator_to_tune:
             if self.config.hpo:
-                self._run_hpo()
+                self._run_hpo(self.config.operator_to_tune, self.config.hpo)
             else:
-                self._run_single_eval()
+                self._run_single_eval(self.config.operator_to_tune)
 
         logger.info('--- Benchmarking pipeline finished. ---')
 
@@ -124,17 +125,15 @@ class BenchmarkRunner:
             logger.warning('Could not extract primary score for baseline: %s',
                            e)
 
-    def _run_hpo(self) -> None:
+    def _run_hpo(self, operator_name: str, hpo_config: HPOConfig) -> None:
         """Runs the hyperparameter optimization process."""
-        logger.info('--- Step: Running HPO for Operator: %s ---',
-                    self.config.operator_to_tune)
-        optimizer = HyperparameterOptimizer(
-            hpo_config=self.config.hpo,
-            eval_config=self.config.evaluation,
-            gen_config=self.config.generation,
-            generator=self.generator,
-            operator_name=self.config.operator_to_tune,
-            run_settings=self._run_settings)
+        logger.info('--- Step: Running HPO for Operator: %s ---', operator_name)
+        optimizer = HyperparameterOptimizer(hpo_config=hpo_config,
+                                            eval_config=self.config.evaluation,
+                                            gen_config=self.config.generation,
+                                            generator=self.generator,
+                                            operator_name=operator_name,
+                                            run_settings=self._run_settings)
 
         study = optimizer.optimize()
 
@@ -148,28 +147,29 @@ class BenchmarkRunner:
         best_results = {
             'best_value': study.best_value,
             'best_params': study.best_params,
-            'operator': self.config.operator_to_tune,
+            'operator': operator_name,
         }
         _save_results_json(best_results, self._output_dir / 'hpo_results.json')
 
-    def _run_single_eval(self) -> None:
+    def _run_single_eval(self, operator_name: str) -> None:
         """Runs a single evaluation with a specific operator configuration."""
-        op_name = self.config.operator_to_tune
-        logger.info('Step: Running Single Evaluation for Operator: %s', op_name)
+        logger.info('Step: Running Single Evaluation for Operator: %s',
+                    operator_name)
 
-        operator_cls = resolution.resolve_operator_class(op_name)
+        operator_cls = resolution.resolve_operator_class(operator_name)
         operator = operator_cls(**self.config.operator_params)
 
         evaluator = Evaluator(self.config.evaluation)
         response_log = responses.open_response_log(
             self._output_dir,
-            op_name,
+            operator_name,
             self._run_settings,
-            operator=op_name,
+            operator=operator_name,
             operator_params=self.config.operator_params)
         results = evaluator.run(self.generator, self.config.generation,
                                 operator, response_log)
 
         # The results file marks the job as finished, so it is written last.
-        tasks.export_responses(results, self._output_dir, op_name)
-        _save_results_json(results, self._output_dir / f'{op_name}_eval.json')
+        tasks.export_responses(results, self._output_dir, operator_name)
+        _save_results_json(results,
+                           self._output_dir / f'{operator_name}_eval.json')

@@ -1,5 +1,3 @@
-# pylint: disable=missing-module-docstring
-
 import json
 
 import httpx
@@ -9,10 +7,6 @@ import pytest
 from backtracking_llm.rl.config import JudgeConfig
 from backtracking_llm.rl.data import Example
 from backtracking_llm.rl.judges import (AnswerJudge, Judge, OpenAIJudge)
-
-# pylint: disable=protected-access
-# pylint: disable=missing-class-docstring
-# pylint: disable=missing-function-docstring
 
 EXAMPLE = Example('What is 40 + 2?', '42')
 

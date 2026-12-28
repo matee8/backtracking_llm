@@ -24,8 +24,11 @@ class _SelectedQuestions(Dict[str, List[int]]):
     """
 
     # lm-eval passes a default.
-    # pylint: disable-next=unused-argument
-    def get(self, key: str, default: Optional[List[int]] = None) -> List[int]:
+    def get(  # ty: ignore[incompatible-method-override]
+            self,
+            key: str,
+            default: Optional[List[int]] = None  # noqa: ARG002
+    ) -> List[int]:
         """Returns the question numbers of a task.
 
         Raises:

@@ -10,8 +10,6 @@ from backtracking_llm.chat import ChatPipeline, ConversationHistory
 from backtracking_llm.decision import ProbabilityThreshold
 from backtracking_llm.generation import Generator
 
-# pylint: disable=broad-exception-caught
-
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 
 

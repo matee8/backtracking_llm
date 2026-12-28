@@ -1,5 +1,3 @@
-# pylint: disable=missing-module-docstring
-
 import pytest
 
 from backtracking_llm.rl.config import JudgeConfig

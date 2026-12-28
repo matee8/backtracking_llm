@@ -2,7 +2,7 @@
 
 import copy
 import dataclasses
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
 import torch
 from torch import Tensor
@@ -78,6 +78,8 @@ class RollbackCache(DynamicCache):
     Attributes:
         length: The number of tokens in the cache.
     """
+    # Transformers declares states that are never None here as optional.
+    layers: List[Any]
 
     def __init__(self, config: PretrainedConfig) -> None:
         """Initializes an empty cache.
@@ -192,6 +194,7 @@ class BatchCache(DynamicCache):
     The newest tokens of all rows are in the last column. Shorter rows start
     with unused columns, which `attention_mask` hides.
     """
+    layers: List[Any]
 
     def __init__(self, config: PretrainedConfig, keep_snapshots: bool) -> None:
         """Initializes a cache without rows.
@@ -370,4 +373,4 @@ def _write_row(states: _States, index: int, row_states: _States) -> None:
     """Overwrites the states of one row."""
     for i, state in states.items():
         if state is not None:
-            state[index] = row_states[i][0]
+            state[index] = cast(Tensor, row_states[i])[0]

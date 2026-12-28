@@ -6,14 +6,11 @@ import os
 # imported, and processes that tests start inherit it.
 os.environ.setdefault('OMP_NUM_THREADS', '1')
 
-# pylint: disable=wrong-import-position
 import pytest
 import torch
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 from transformers import (LlamaConfig, LlamaForCausalLM,
                           PreTrainedTokenizerFast)
-
-# pylint: disable=unexpected-keyword-arg
 
 
 @pytest.fixture

@@ -14,7 +14,6 @@ import subprocess
 import sys
 import zlib
 
-# pylint: disable=import-error
 import evaluation_lib
 from lcb_runner.evaluation import compute_code_generation_metrics
 from lcb_runner.evaluation import pass_k_utils

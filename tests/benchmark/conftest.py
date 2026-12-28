@@ -12,9 +12,6 @@ from transformers import (PretrainedConfig, PreTrainedModel,
 
 from backtracking_llm.generation import GenerationResult, Generator
 
-# pylint: disable=missing-function-docstring
-# pylint: disable=redefined-outer-name
-
 
 @pytest.fixture(autouse=True)
 def isolate_tests(monkeypatch, tmp_path):

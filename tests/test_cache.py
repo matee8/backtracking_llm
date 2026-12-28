@@ -354,6 +354,37 @@ def test_batch_can_remove_everything_after_one_token_prompt(generator):
     assert generator.generate_batch(['7', '8'], 2, **settings) == expected
 
 
+@torch.inference_mode()
+def test_batch_snapshots_do_not_keep_other_rows(monkeypatch, model):
+    monkeypatch.setattr(cache_lib, 'SNAPSHOT_SPACING', 4)
+    batch = cache_lib.BatchCache(model.config, keep_snapshots=True)
+    for _ in range(3):
+        cache = cache_lib.RollbackCache(model.config)
+        model(input_ids=torch.tensor([PROMPT_IDS]), past_key_values=cache)
+        cache.save(len(PROMPT_IDS))
+        batch.add_row(cache)
+
+    for _ in range(12):
+        model(input_ids=torch.ones(3, 1, dtype=torch.long),
+              attention_mask=batch.attention_mask(),
+              past_key_values=batch)
+        batch.save()
+    batch.rollback(0, 2)
+
+    # Only the newest snapshots of rows without a rollback may share memory.
+    kept = batch._rows[0].snapshots + [
+        snapshot for row in batch._rows[1:]
+        for snapshot in row.snapshots[:-cache_lib.N_RECENT_SNAPSHOTS]
+    ]
+    assert len(kept) == (11 if cache_lib._recurrent(batch.layers) else 0)
+    assert all(state.untyped_storage().nbytes() == state.nbytes
+               for _, layers in kept
+               for layer in layers
+               for states in layer
+               for state in states.values()
+               if state is not None)
+
+
 def test_batch_without_prompts_returns_nothing(generator):
     assert not generator.generate_batch([], batch_size=2)
 

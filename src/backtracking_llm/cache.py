@@ -31,6 +31,12 @@ def _clone_states(states: _States) -> _States:
     }
 
 
+def _copy_layers(layers: List[_LayerSnapshot]) -> List[_LayerSnapshot]:
+    """Copies the states of a snapshot."""
+    return [(_clone_states(conv_states), _clone_states(recurrent_states))
+            for conv_states, recurrent_states in layers]
+
+
 def _restore_layer(layer: LinearAttentionLayer, snapshot: _LayerSnapshot,
                    length: int) -> None:
     """Returns a recurrent layer to the state after `length` tokens."""
@@ -268,15 +274,24 @@ class BatchCache(DynamicCache):
 
     def save(self) -> None:
         """Records that the model processed one more token in every row."""
-        recurrent_layers = _recurrent(self.layers)
+        # Copying all rows at once needs fewer operations than one by one. The
+        # snapshots of the rows are views of that copy.
+        states = []
+        if self._keep_snapshots:
+            states = [(_clone_states(layer.conv_states),
+                       _clone_states(layer.recurrent_states))
+                      for layer in _recurrent(self.layers)]
         for i, row in enumerate(self._rows):
             row.length += 1
-            if recurrent_layers and self._keep_snapshots:
-                _add_snapshot(
-                    row.snapshots, row.length,
-                    [(_clone_states(_select_row(layer.conv_states, i)),
-                      _clone_states(_select_row(layer.recurrent_states, i)))
-                     for layer in recurrent_layers])
+            if not states:
+                continue
+            layers = [(_select_row(conv, i), _select_row(recurrent, i))
+                      for conv, recurrent in states]
+            if row.length % SNAPSHOT_SPACING == 0:
+                # This snapshot can be kept for long. As a view, it would keep
+                # the states of the whole batch in memory.
+                layers = _copy_layers(layers)
+            _add_snapshot(row.snapshots, row.length, layers)
 
     def rollback(self, index: int, n_tokens: int) -> bool:
         """Removes the last tokens of a row.
@@ -302,6 +317,11 @@ class BatchCache(DynamicCache):
             for layer, states in zip(recurrent_layers, snapshot[1]):
                 _write_row(layer.conv_states, index, states[0])
                 _write_row(layer.recurrent_states, index, states[1])
+            # Repeated rollbacks can keep these for long as well.
+            row.snapshots[-N_RECENT_SNAPSHOTS:] = [
+                (saved_length, _copy_layers(layers))
+                for saved_length, layers in row.snapshots[-N_RECENT_SNAPSHOTS:]
+            ]
 
         width = max(self.lengths)
         first = width - row.length

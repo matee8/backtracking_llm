@@ -1,7 +1,6 @@
 """The command-line interface for the benchmarking module."""
 
 import argparse
-import dataclasses
 import logging
 import sys
 from pathlib import Path
@@ -37,12 +36,9 @@ def _load_config(config_path: Path) -> BenchmarkingConfig:
             **raw_config['hpo']) if 'hpo' in raw_config else None
 
         nested_keys = {'generation', 'evaluation', 'hpo'}
-        root_keys = {
-            f.name
-            for f in dataclasses.fields(BenchmarkingConfig)
-            if f.name not in nested_keys
+        root_args = {
+            k: v for k, v in raw_config.items() if k not in nested_keys
         }
-        root_args = {k: v for k, v in raw_config.items() if k in root_keys}
 
         return BenchmarkingConfig(generation=gen_conf,
                                   evaluation=eval_conf,

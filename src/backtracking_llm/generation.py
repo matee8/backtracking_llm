@@ -415,7 +415,7 @@ class GenerationSession:
             logger.info('Generation finished. Total tokens generated: %d.',
                         self._generated_token_count)
 
-        return StepResult(token_id=int(next_token_id),
+        return StepResult(token_id=next_token_id,
                           probabilities=top_k_probs.squeeze(0),
                           position=position,
                           backtrack_count=backtrack_count)

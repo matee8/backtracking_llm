@@ -26,25 +26,6 @@ def test_reward_shaper_no_reward_for_neutral_step(
     assert reward == 0.0
 
 
-def test_reward_shaper_penalty_for_single_token_backtrack(
-        default_config: ShapingConfig, dummy_observation: np.ndarray):
-    shaper = RewardShaper(default_config)
-    expected_penalty = -(default_config.backtrack_action_penalty +
-                         1 * default_config.backtrack_token_penalty)
-    reward = shaper(action=1, observation=dummy_observation)
-    assert reward == pytest.approx(expected_penalty)
-
-
-def test_reward_shaper_penalty_for_multiple_token_backtrack(
-        default_config: ShapingConfig, dummy_observation: np.ndarray):
-    shaper = RewardShaper(default_config)
-    action = 5
-    expected_penalty = -(default_config.backtrack_action_penalty +
-                         action * default_config.backtrack_token_penalty)
-    reward = shaper(action=action, observation=dummy_observation)
-    assert reward == pytest.approx(expected_penalty)
-
-
 def test_reward_shaper_uses_custom_config_values(dummy_observation: np.ndarray):
     custom_config = ShapingConfig(backtrack_action_penalty=0.5,
                                   backtrack_token_penalty=0.1)

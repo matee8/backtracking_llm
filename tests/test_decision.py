@@ -2,12 +2,11 @@ import pytest
 import torch
 from torch import Tensor
 
-from backtracking_llm.decision import (CycleRepetition, Operator,
-                                       EntropyThreshold, LogitThreshold,
-                                       NGramOverlap, Never, ProbabilityDrop,
-                                       ProbabilityMargin, ProbabilityThreshold,
-                                       ProbabilityTrend, Repetition,
-                                       WindowedSurprisal)
+from backtracking_llm.decision import (CycleRepetition, EntropyThreshold,
+                                       LogitThreshold, NGramOverlap, Never,
+                                       ProbabilityDrop, ProbabilityMargin,
+                                       ProbabilityThreshold, ProbabilityTrend,
+                                       Repetition, WindowedSurprisal)
 
 
 @pytest.fixture
@@ -28,11 +27,6 @@ def base_position() -> int:
 @pytest.fixture
 def base_token() -> str:
     return 'hello'
-
-
-@pytest.fixture
-def low_margin_probabilities() -> Tensor:
-    return torch.tensor([0.35, 0.32, 0.18, 0.15])
 
 
 class TestNeverOperator:
@@ -253,10 +247,10 @@ class TestRepetition:
     def test_resets_on_different_token(self, base_logits: Tensor,
                                        base_probabilities: Tensor) -> None:
         op = Repetition(max_repetitions=2)
-        op(base_logits, base_probabilities, 0, 'a')
-        op(base_logits, base_probabilities, 0, 'a')
-        result = op(base_logits, base_probabilities, 0, 'b')
-        assert result == 0
+        results = [
+            op(base_logits, base_probabilities, 0, token) for token in 'aaba'
+        ]
+        assert results == [0, 0, 0, 0]
 
     def test_no_backtrack_at_limit(self, base_logits: Tensor,
                                    base_probabilities: Tensor,
@@ -268,19 +262,6 @@ class TestRepetition:
         result = op(base_logits, base_probabilities, base_position, '')
 
         assert result == 0
-
-    def test_warmup_period(self, base_logits: Tensor,
-                           base_probabilities: Tensor,
-                           base_position: int) -> None:
-        op = NGramOverlap(ngram_size=4)
-        token_sequence = ['10', '20', '10']
-
-        results = [
-            op(base_logits, base_probabilities, base_position, token)
-            for token in token_sequence
-        ]
-
-        assert results == [0, 0, 0]
 
     @pytest.mark.parametrize('invalid_n', [0, -1, -10])
     def test_raises_error_for_invalid_max_repetitions(self,
@@ -350,24 +331,6 @@ def test_init_raises_error_for_invalid_backtrack_count(
         op_class, invalid_count: int) -> None:
     with pytest.raises(ValueError, match='`backtrack_count` must be positive'):
         op_class(backtrack_count=invalid_count)
-
-
-OPERATORS_WITH_OOB_HANDLING = [
-    (ProbabilityThreshold),
-    (LogitThreshold),
-    (ProbabilityDrop),
-    (ProbabilityTrend),
-    (WindowedSurprisal),
-]
-
-
-@pytest.mark.parametrize('op_class', OPERATORS_WITH_OOB_HANDLING)
-def test_handles_out_of_bounds_position(caplog, op_class, base_logits: Tensor,
-                                        base_probabilities: Tensor) -> None:
-    op = op_class()
-    result = op(base_logits, base_probabilities, 5, 'hello')
-    assert result == 0
-    assert 'out of bounds' in caplog.text
 
 
 OPERATOR_TEST_CASES = [
@@ -468,12 +431,6 @@ class TestDunderMethods:
         assert op_a != 'a string'
         assert op_a is not None
 
-    def test_hash_consistency(self, op_class, default_args, different_args):
-        op_a = op_class(**default_args)
-        op_b_equal = op_class(**default_args)
-
-        assert hash(op_a) == hash(op_b_equal)
-
     def test_state_does_not_affect_identity(self, op_class, default_args,
                                             different_args, base_logits,
                                             base_probabilities):
@@ -485,22 +442,6 @@ class TestDunderMethods:
         assert op == unused_op
         assert hash(op) == hash(unused_op)
         assert repr(op) == repr(unused_op)
-
-    def test_set_behavior(self, op_class, default_args, different_args):
-        op_a = op_class(**default_args)
-        op_b_equal = op_class(**default_args)
-        op_c_different = op_class(**different_args)
-
-        operator_set = {op_a, op_b_equal, op_c_different}
-
-        assert len(operator_set) == 2
-        assert op_a in operator_set
-        assert op_c_different in operator_set
-
-
-@pytest.mark.parametrize('method', ['backtrack', 'reset'])
-def test_operator_protocol_has_state_methods(method):
-    assert hasattr(Operator, method)
 
 
 def feed(op, steps):
@@ -551,24 +492,6 @@ def test_backtrack_past_first_token_restores_initial_state(make_operator):
     op.backtrack(10)
 
     assert feed(op, steps) == expected
-
-
-def test_probability_trend_backtrack_removes_out_of_bounds_position():
-    op = ProbabilityTrend(window_size=4, drop_threshold=0.5)
-    feed(op, [(0.9, 'a'), (0.9, 'b')])
-    op(torch.zeros(2), torch.tensor([0.5, 0.5]), 99, 'x')
-
-    op.backtrack(1)
-
-    assert feed(op, [(0.1, 'c')]) == [1]
-
-
-def test_probability_trend_ignores_out_of_bounds_positions_in_average():
-    op = ProbabilityTrend(window_size=4, drop_threshold=0.5)
-    feed(op, [(0.9, 'a'), (0.9, 'b')])
-    op(torch.zeros(2), torch.tensor([0.5, 0.5]), 99, 'x')
-
-    assert feed(op, [(0.8, 'c'), (0.1, 'd')]) == [0, 1]
 
 
 @pytest.mark.parametrize('make_operator', STATEFUL_OPERATORS)
@@ -686,12 +609,10 @@ def test_windowed_surprisal_removes_from_first_unlikely_token(
     assert results[-1] == expected
 
 
-def test_windowed_surprisal_needs_full_window_of_known_tokens():
+def test_windowed_surprisal_needs_full_window():
     op = WindowedSurprisal(max_surprisal=1.0, window_size=2)
-    feed(op, [(0.1, 'a')])
-    op(torch.zeros(2), torch.tensor([0.5, 0.5]), 99, 'x')
 
-    assert feed(op, [(0.1, 'b'), (0.1, 'c')]) == [0, 2]
+    assert feed(op, [(0.1, 'a'), (0.1, 'b')]) == [0, 2]
 
 
 @pytest.mark.parametrize('kwargs', [

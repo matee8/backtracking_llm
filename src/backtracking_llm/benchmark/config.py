@@ -46,9 +46,9 @@ class EvaluationConfig:
             tasks, such as `mmlu_pro_math`. Not allowed together with `limit`.
         output_dir: The directory where evaluation results will be saved.
         apply_chat_template: Whether to format prompts with the chat template of
-            the tokenizer. Instruction-tuned models need it. The stop texts of
-            the tasks are then ignored, and `aime24` and `aime25` ask for the
-            answer in `\\boxed{}`.
+            the tokenizer. Instruction-tuned models need it. Stop texts that
+            separate questions, such as `Question:`, are then ignored, and
+            `aime24` and `aime25` ask for the answer in `\\boxed{}`.
         enable_thinking: Whether the chat template turns thinking on. If None,
             the template decides.
         think_end_token: The token with which the model ends its thinking, such
@@ -125,7 +125,8 @@ class BenchmarkingConfig:
             or optimize. If None, only a baseline evaluation is run (if
             `run_baseline` is True).
         operator_params: A dictionary of fixed keyword arguments to pass to the
-            operator's constructor. Useful for single-run evaluations.
+            operator's constructor. Useful for single-run evaluations. Cannot
+            be combined with `hpo`.
         model_kwargs: A dictionary of keyword arguments to pass directly to the
             Hugging Face `from_pretrained` method. A `device_map` replaces
             `device`.
@@ -134,6 +135,9 @@ class BenchmarkingConfig:
         evaluation: The configuration for the evaluation tasks.
         hpo: The optional configuration for hyperparameter optimization. If
             None, no HPO will be performed.
+
+    Raises:
+        ValueError: If `operator_params` is given with `hpo`.
     """
     model_name_or_path: str
     model_kwargs: Dict[str, Any] = dataclasses.field(default_factory=dict)
@@ -145,3 +149,10 @@ class BenchmarkingConfig:
         default_factory=GenerationConfig)
     evaluation: EvaluationConfig = dataclasses.field(kw_only=True)
     hpo: Optional[HPOConfig] = None
+
+    def __post_init__(self) -> None:
+        """Checks that no operator parameter would be ignored."""
+        if self.hpo and self.operator_params:
+            raise ValueError(
+                '`operator_params` and `hpo` cannot be combined, because '
+                'tuning only uses the parameters in `search_space`')

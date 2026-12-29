@@ -72,6 +72,7 @@ def read_tests(problem):
 
 
 def main():
+    """Scores all responses in the directory from the command line."""
     directory = pathlib.Path(sys.argv[1])
     for path in sorted(directory.rglob('*_ifbench.jsonl')):
         print(f'Scoring {path}', flush=True)

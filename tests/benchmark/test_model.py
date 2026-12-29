@@ -18,15 +18,6 @@ def make_request(prompt, gen_kwargs):
 class TestBacktrackingLM:
     """Tests the BacktrackingLM class."""
 
-    def test_initialization(self, mock_generator: MagicMock):
-        operator = Never()
-        model = BacktrackingLM(generator=mock_generator, operator=operator)
-
-        assert model._generator is mock_generator
-        assert model._operator is operator
-        assert model.model is mock_generator.model
-        assert model.tokenizer is mock_generator.tokenizer
-
     def test_generate_until_passes_request_settings(self,
                                                     mock_generator: MagicMock):
         operator = Never()

@@ -19,7 +19,7 @@ uv run --no-sync pytest tests/test_cache.py -k retried # matching tests
 # All of these must pass before work is reported as done
 uv run --no-sync python -m compileall -q src
 uv run --no-sync pytest
-uv run --no-sync ruff check src tests                  # finds mistakes
+uv run --no-sync ruff check src tests scripts          # finds mistakes
 uv run --no-sync ty check src                          # checks types
 uv run --no-sync yapf -dr src tests                    # prints nothing if clean
 ```

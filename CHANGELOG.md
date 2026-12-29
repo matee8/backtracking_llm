@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+-   Operators raise an `IndexError` if `position` is too high, instead of
+    logging a warning and not backtracking. The `Generator` always passes a
+    valid position.
+
 ### Fixed
 
 -   With `apply_chat_template`, benchmarks stop again at stop texts that cut out
@@ -17,6 +23,15 @@ and this project adheres to
 -   Benchmarks write their results file last and in one step. After an
     interruption, it could be incomplete, or exist without the files for the
     IFBench and LiveCodeBench scorers.
+-   `backtracking-llm-benchmark` rejects unknown settings at the top level of
+    the configuration file. A misspelled `operator_to_tune` was ignored, so
+    only the baseline ran.
+-   Benchmark configurations with both `operator_params` and `hpo` are rejected.
+    Tuning ignored `operator_params`. To keep a parameter fixed while tuning,
+    give it a range with two equal values in `search_space`.
+-   `backtracking-llm --verbose` shows log messages again.
+-   The default model of the LLM judge is `gpt-4.1`, because OpenAI shut down
+    `gpt-4-turbo-preview`.
 
 ## [0.4.1] - 2026-12-27
 

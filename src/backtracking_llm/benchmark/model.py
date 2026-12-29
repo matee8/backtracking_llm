@@ -7,7 +7,6 @@ from collections import Counter, defaultdict
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from lm_eval.api.instance import Instance
-from lm_eval.api.registry import register_model
 from lm_eval.models import utils
 from lm_eval.models.huggingface import HFLM
 from tqdm import tqdm
@@ -33,7 +32,6 @@ def _separates_questions(stop_text: str) -> bool:
         (':', '：', 'Q')))
 
 
-@register_model('backtracking_lm')
 class BacktrackingLM(HFLM):
     """An lm-evaluation-harness model for the backtracking generator.
 

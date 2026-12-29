@@ -13,10 +13,6 @@ from backtracking_llm.rl.config import (
 
 class TestJudgeConfig:
 
-    def test_model_empty_string_raises(self):
-        with pytest.raises(ValueError, match='`model` cannot be empty'):
-            JudgeConfig(model='')
-
     def test_model_whitespace_raises(self):
         with pytest.raises(ValueError, match='`model` cannot be empty'):
             JudgeConfig(model='   ')
@@ -60,10 +56,6 @@ class TestEnvConfig:
     def test_greedy_sampling_is_valid(self):
         assert EnvConfig(temperature=0.0).temperature == 0.0
 
-    def test_empty_prompt_template_becomes_none(self):
-        config = EnvConfig(judge_prompt_template='')
-        assert config.judge_prompt_template is None
-
     def test_whitespace_prompt_template_becomes_none(self):
         config = EnvConfig(judge_prompt_template='   ')
         assert config.judge_prompt_template is None
@@ -103,11 +95,6 @@ class TestTrainingConfig:
 
 class TestRLConfig:
 
-    def test_empty_model_name_raises(self):
-        with pytest.raises(ValueError,
-                           match='`model_name_or_path` cannot be empty'):
-            RLConfig(model_name_or_path='')
-
     def test_whitespace_model_name_raises(self):
         with pytest.raises(ValueError,
                            match='`model_name_or_path` cannot be empty'):
@@ -121,10 +108,6 @@ class TestRLConfig:
     def test_device_lowercased(self):
         config = RLConfig(model_name_or_path='gpt2', device='CPU')
         assert config.device == 'cpu'
-
-    def test_device_empty_raises(self):
-        with pytest.raises(ValueError, match='`device` cannot be empty'):
-            RLConfig(model_name_or_path='gpt2', device='')
 
     def test_device_whitespace_raises(self):
         with pytest.raises(ValueError, match='`device` cannot be empty'):

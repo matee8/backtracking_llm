@@ -253,10 +253,10 @@ class TestRepetition:
     def test_resets_on_different_token(self, base_logits: Tensor,
                                        base_probabilities: Tensor) -> None:
         op = Repetition(max_repetitions=2)
-        op(base_logits, base_probabilities, 0, 'a')
-        op(base_logits, base_probabilities, 0, 'a')
-        result = op(base_logits, base_probabilities, 0, 'b')
-        assert result == 0
+        results = [
+            op(base_logits, base_probabilities, 0, token) for token in 'aaba'
+        ]
+        assert results == [0, 0, 0, 0]
 
     def test_no_backtrack_at_limit(self, base_logits: Tensor,
                                    base_probabilities: Tensor,

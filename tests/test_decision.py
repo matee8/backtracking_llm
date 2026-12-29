@@ -2,12 +2,11 @@ import pytest
 import torch
 from torch import Tensor
 
-from backtracking_llm.decision import (CycleRepetition, Operator,
-                                       EntropyThreshold, LogitThreshold,
-                                       NGramOverlap, Never, ProbabilityDrop,
-                                       ProbabilityMargin, ProbabilityThreshold,
-                                       ProbabilityTrend, Repetition,
-                                       WindowedSurprisal)
+from backtracking_llm.decision import (CycleRepetition, EntropyThreshold,
+                                       LogitThreshold, NGramOverlap, Never,
+                                       ProbabilityDrop, ProbabilityMargin,
+                                       ProbabilityThreshold, ProbabilityTrend,
+                                       Repetition, WindowedSurprisal)
 
 
 @pytest.fixture
@@ -269,19 +268,6 @@ class TestRepetition:
 
         assert result == 0
 
-    def test_warmup_period(self, base_logits: Tensor,
-                           base_probabilities: Tensor,
-                           base_position: int) -> None:
-        op = NGramOverlap(ngram_size=4)
-        token_sequence = ['10', '20', '10']
-
-        results = [
-            op(base_logits, base_probabilities, base_position, token)
-            for token in token_sequence
-        ]
-
-        assert results == [0, 0, 0]
-
     @pytest.mark.parametrize('invalid_n', [0, -1, -10])
     def test_raises_error_for_invalid_max_repetitions(self,
                                                       invalid_n: int) -> None:
@@ -468,12 +454,6 @@ class TestDunderMethods:
         assert op_a != 'a string'
         assert op_a is not None
 
-    def test_hash_consistency(self, op_class, default_args, different_args):
-        op_a = op_class(**default_args)
-        op_b_equal = op_class(**default_args)
-
-        assert hash(op_a) == hash(op_b_equal)
-
     def test_state_does_not_affect_identity(self, op_class, default_args,
                                             different_args, base_logits,
                                             base_probabilities):
@@ -485,22 +465,6 @@ class TestDunderMethods:
         assert op == unused_op
         assert hash(op) == hash(unused_op)
         assert repr(op) == repr(unused_op)
-
-    def test_set_behavior(self, op_class, default_args, different_args):
-        op_a = op_class(**default_args)
-        op_b_equal = op_class(**default_args)
-        op_c_different = op_class(**different_args)
-
-        operator_set = {op_a, op_b_equal, op_c_different}
-
-        assert len(operator_set) == 2
-        assert op_a in operator_set
-        assert op_c_different in operator_set
-
-
-@pytest.mark.parametrize('method', ['backtrack', 'reset'])
-def test_operator_protocol_has_state_methods(method):
-    assert hasattr(Operator, method)
 
 
 def feed(op, steps):

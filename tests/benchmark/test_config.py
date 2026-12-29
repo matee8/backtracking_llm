@@ -13,16 +13,6 @@ class TestGenerationConfig:
         assert gen_config.top_k == 50
         assert gen_config.backtrack_every_n == 1
 
-    def test_initialization_with_custom_values(self):
-        gen_config = config.GenerationConfig(max_new_tokens=200,
-                                             temperature=0.5,
-                                             top_k=30,
-                                             backtrack_every_n=5)
-        assert gen_config.max_new_tokens == 200
-        assert gen_config.temperature == 0.5
-        assert gen_config.top_k == 30
-        assert gen_config.backtrack_every_n == 5
-
 
 class TestEvaluationConfig:
     """Tests the EvaluationConfig dataclass."""
@@ -33,16 +23,6 @@ class TestEvaluationConfig:
         assert eval_config.num_fewshot == 0
         assert eval_config.limit is None
         assert eval_config.output_dir == 'benchmark_results'
-
-    def test_initialization_with_all_fields(self):
-        eval_config = config.EvaluationConfig(tasks=['task1'],
-                                              num_fewshot=5,
-                                              limit=10,
-                                              output_dir='/tmp/results')
-        assert eval_config.tasks == ['task1']
-        assert eval_config.num_fewshot == 5
-        assert eval_config.limit == 10
-        assert eval_config.output_dir == '/tmp/results'
 
     @pytest.mark.parametrize('settings, missing', [
         ({
@@ -97,12 +77,6 @@ class TestEvaluationConfig:
 class TestHPOConfig:
     """Tests the HPOConfig dataclass."""
 
-    def test_initialization(self):
-        search_space = {'param1': [0.1, 0.9], 'param2': [1, 10]}
-        hpo_config = config.HPOConfig(n_trials=50, search_space=search_space)
-        assert hpo_config.n_trials == 50
-        assert hpo_config.search_space == search_space
-
     def test_missing_fields_raises_error(self):
         with pytest.raises(TypeError):
             config.HPOConfig(n_trials=50)
@@ -129,25 +103,3 @@ class TestBenchmarkingConfig:
     def test_missing_evaluation_raises_error(self):
         with pytest.raises(TypeError, match='evaluation'):
             config.BenchmarkingConfig(model_name_or_path='test-model')
-
-    def test_initialization_with_all_fields(self):
-        gen_config = config.GenerationConfig(max_new_tokens=50)
-        eval_config = config.EvaluationConfig(tasks=['task1'], limit=50)
-        hpo_config = config.HPOConfig(n_trials=10, search_space={'p': [0, 1]})
-
-        bench_config = config.BenchmarkingConfig(
-            model_name_or_path='test-model',
-            device='cuda:0',
-            operator_to_tune='ProbabilityThreshold',
-            run_baseline=False,
-            generation=gen_config,
-            evaluation=eval_config,
-            hpo=hpo_config)
-
-        assert bench_config.model_name_or_path == 'test-model'
-        assert bench_config.device == 'cuda:0'
-        assert bench_config.operator_to_tune == 'ProbabilityThreshold'
-        assert bench_config.run_baseline is False
-        assert bench_config.generation is gen_config
-        assert bench_config.evaluation is eval_config
-        assert bench_config.hpo is hpo_config

@@ -326,6 +326,7 @@ def check_file(model: Any, tokenizer: Any, path: pathlib.Path,
 
 
 def main() -> None:
+    """Checks saved answers with the options from the command line."""
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)

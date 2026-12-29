@@ -19,7 +19,7 @@ jobs:
     - name: Install development environment
       run: uv pip install --system --group dev ".[benchmark,rl]"
     - name: Run ruff
-      run: ruff check src tests
+      run: ruff check src tests scripts
     - name: Run ty
       run: ty check src
     - name: Run yapf

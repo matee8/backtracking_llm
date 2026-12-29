@@ -260,11 +260,13 @@ def run_jobs(jobs: List[BenchmarkingConfig]) -> List[BenchmarkingConfig]:
 
 
 def describe_job(number: int, n_jobs: int, job: BenchmarkingConfig) -> str:
+    """Returns a line with the directory of a job and if it is finished."""
     state = 'finished' if get_results_path(job).exists() else 'not finished'
     return f'[{number}/{n_jobs}] {job.evaluation.output_dir}: {state}'
 
 
 def main() -> None:
+    """Runs or lists the jobs that the command line selects."""
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)

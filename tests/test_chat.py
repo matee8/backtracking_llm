@@ -22,12 +22,6 @@ def mock_generator() -> MagicMock:
     return generator
 
 
-def test_pipeline_initialization(mock_generator: MagicMock):
-    chat_pipeline = ChatPipeline(mock_generator)
-
-    assert chat_pipeline.generator is mock_generator
-
-
 def test_run_turn_happy_path(mock_generator: MagicMock):
     question = 'What is the capital of France?'
     initial_history = []

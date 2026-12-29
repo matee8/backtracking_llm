@@ -121,7 +121,7 @@ class BenchmarkRunner:
             score = Evaluator.extract_primary_score(results, str(primary_task))
             logger.info("Baseline score for task '%s': %.4f", primary_task,
                         score)
-        except (KeyError, ValueError, IndexError) as e:
+        except (KeyError, ValueError) as e:
             logger.warning('Could not extract primary score for baseline: %s',
                            e)
 

@@ -68,10 +68,7 @@ class ChatPipeline:
 
         answer = self.generator.generate(prompt, **generation_kwargs)
 
-        new_history = history + [{
-            'role': 'user',
-            'content': question
-        }, {
+        new_history = current_turn_history + [{
             'role': 'assistant',
             'content': answer
         }]

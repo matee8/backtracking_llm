@@ -165,6 +165,7 @@ def describe_memory() -> str:
 
 
 def get_prompts(n_prompts: int) -> List[str]:
+    """Returns different prompts of similar length."""
     return [f'Write a story about {n + 2} dragons.\n' for n in range(n_prompts)]
 
 
@@ -298,6 +299,7 @@ def fits(measure, *args) -> bool:
 
 
 def main() -> None:
+    """Checks a model with the options from the command line."""
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)

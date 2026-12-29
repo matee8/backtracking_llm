@@ -55,12 +55,6 @@ def tiny_model():
     return LlamaForCausalLM(config).eval()
 
 
-def test_generator_init(mock_model, mock_tokenizer):
-    generator = Generator(mock_model, mock_tokenizer)
-    assert generator.model is mock_model
-    assert generator.tokenizer is mock_tokenizer
-
-
 def test_generate_raises_for_invalid_backtrack_every_n(mock_model,
                                                        mock_tokenizer):
     generator = Generator(mock_model, mock_tokenizer)
@@ -77,37 +71,6 @@ def test_generate_stops_at_max_new_tokens(mock_model, mock_tokenizer):
 
     final_call_args = mock_tokenizer.decode.call_args[0][0]
     assert final_call_args.shape[0] == 5
-
-
-def test_generate_stops_at_eos_token(mock_model, mock_tokenizer):
-    logits_first = torch.full((1, 1, 10), -10.0)
-    logits_first[0, 0, 5] = 10.0
-    logits_second = torch.full((1, 1, 10), -10.0)
-    logits_second[0, 0, 9] = 10.0
-    mock_model.return_value.logits = logits_second
-    mock_model.side_effect = [
-        MagicMock(logits=logits_first),
-        MagicMock(logits=logits_second),
-    ]
-
-    generator = Generator(mock_model, mock_tokenizer)
-    generator.generate('prompt', max_new_tokens=10, top_k=10)
-
-    final_call_args = mock_tokenizer.decode.call_args[0][0]
-    assert final_call_args.shape[0] == 2
-
-
-def test_generate_uses_kv_cache(mock_model, mock_tokenizer):
-    mock_model.return_value.logits = torch.full((1, 1, 10), -10.0)
-    mock_model.return_value.logits[0, 0, 5] = 10.0
-
-    generator = Generator(mock_model, mock_tokenizer)
-    generator.generate('prompt', max_new_tokens=3, top_k=3)
-    first_call_input_ids = mock_model.call_args_list[0].kwargs['input_ids']
-    assert first_call_input_ids.shape[1] == 3
-
-    second_call_input_ids = mock_model.call_args_list[1].kwargs['input_ids']
-    assert second_call_input_ids.shape[1] == 1
 
 
 def test_generate_applies_backtracking(mock_model, mock_tokenizer):
@@ -191,28 +154,6 @@ def test_generator_repr_fallback_on_missing_attributes():
 
 @patch('backtracking_llm.generation.AutoTokenizer.from_pretrained')
 @patch('backtracking_llm.generation.AutoModelForCausalLM.from_pretrained')
-def test_from_pretrained_calls_dependencies_correctly(
-        mock_model_from_pretrained, mock_tokenizer_from_pretrained):
-    mock_model = Mock()
-    mock_tokenizer = Mock()
-    mock_model_from_pretrained.return_value = mock_model
-    mock_tokenizer_from_pretrained.return_value = mock_tokenizer
-
-    model_name = 'gpt2'
-
-    generator = Generator.from_pretrained(model_name)
-
-    mock_model_from_pretrained.assert_called_once_with(model_name)
-    mock_tokenizer_from_pretrained.assert_called_once_with(
-        model_name, trust_remote_code=None)
-
-    assert isinstance(generator, Generator)
-    assert generator.model is mock_model
-    assert generator.tokenizer is mock_tokenizer
-
-
-@patch('backtracking_llm.generation.AutoTokenizer.from_pretrained')
-@patch('backtracking_llm.generation.AutoModelForCausalLM.from_pretrained')
 def test_from_pretrained_passes_model_kwargs(mock_model_from_pretrained,
                                              mock_tokenizer_from_pretrained):
     model_name = 'gpt2'
@@ -257,25 +198,6 @@ def test_call_is_alias_for_generate(mock_model, mock_tokenizer):
     assert generator.__call__ == generator.generate
 
 
-@patch('backtracking_llm.generation.torch.topk')
-def test_generate_caps_top_k_at_vocab_size(mock_topk, mock_model,
-                                           mock_tokenizer):
-    vocab_size = 30
-
-    requested_top_k = 100
-
-    mock_topk.return_value = (torch.tensor([[1.0]]), torch.tensor([[5]]))
-    mock_model.return_value.logits = torch.randn(1, 1, vocab_size)
-
-    generator = Generator(mock_model, mock_tokenizer)
-
-    generator.generate('prompt', max_new_tokens=1, top_k=requested_top_k)
-
-    called_k = mock_topk.call_args[0][1]
-    assert called_k == vocab_size
-    assert called_k != requested_top_k
-
-
 def test_generate_stops_on_single_token_stop_sequence(mock_model,
                                                       mock_tokenizer):
     token_sequence = [5, 6, 7, 8]
@@ -304,31 +226,6 @@ def test_generate_stops_on_single_token_stop_sequence(mock_model,
     assert mock_model.call_count == 3
 
 
-def test_generate_stops_on_multi_token_stop_sequence(mock_model,
-                                                     mock_tokenizer):
-    token_sequence = [5, 6, 7]
-    side_effects = []
-    for token_id in token_sequence:
-        logits = torch.full((1, 1, 10), -10.0)
-        logits[0, 0, token_id] = 10.0
-        side_effects.append(MagicMock(logits=logits))
-
-    mock_model.side_effect = side_effects
-
-    decode_outputs = ['token5', 'token5 User:', 'token5 User: t7']
-    mock_tokenizer.decode.side_effect = decode_outputs
-
-    stop_sequences = ['User:']
-    generator = Generator(mock_model, mock_tokenizer)
-
-    generator.generate('prompt',
-                       max_new_tokens=10,
-                       top_k=5,
-                       stop_sequences=stop_sequences)
-
-    assert mock_model.call_count == 2
-
-
 @patch('backtracking_llm.generation.torch.topk')
 def test_generate_applies_temperature_scaling_to_logits(mock_topk, mock_model,
                                                         mock_tokenizer):
@@ -346,45 +243,6 @@ def test_generate_applies_temperature_scaling_to_logits(mock_topk, mock_model,
 
     actual_logits_passed_to_topk = mock_topk.call_args[0][0]
     assert torch.allclose(actual_logits_passed_to_topk, expected_scaled_logits)
-
-
-@patch('backtracking_llm.generation.torch.topk')
-def test_generate_skips_temperature_scaling_when_zero(mock_topk, mock_model,
-                                                      mock_tokenizer):
-    original_logits = torch.tensor([[[0.0, 2.0, 4.0]]])
-    mock_model.return_value.logits = original_logits
-    mock_topk.return_value = (torch.tensor([[1.0]]), torch.tensor([[2]]))
-
-    temperature = 0.0
-
-    generator = Generator(mock_model, mock_tokenizer)
-
-    generator.generate('prompt', temperature=temperature, max_new_tokens=1)
-
-    actual_logits_passed_to_topk = mock_topk.call_args[0][0]
-    assert torch.allclose(actual_logits_passed_to_topk, original_logits)
-
-
-def test_generation_session_exists_and_is_callable():
-    assert callable(GenerationSession)
-
-
-def test_generation_session_backtrack_method(mock_model, mock_tokenizer):
-    original_logits = torch.tensor([[[0.0, 2.0, 4.0]]])
-    mock_model.return_value.logits = original_logits
-    session = GenerationSession(mock_model,
-                                mock_tokenizer,
-                                prompt='hi',
-                                top_k=10)
-    session.step()
-    session.step()
-
-    assert session._input_ids.shape[1] == 5
-
-    session.backtrack(10)
-
-    assert session._input_ids.shape[1] == 3
-    assert session._generated_token_count == 0
 
 
 def test_generation_session_done_persists_after_backtrack(

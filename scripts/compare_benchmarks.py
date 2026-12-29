@@ -224,6 +224,7 @@ def print_table(runs: Runs) -> None:
 
 
 def main() -> None:
+    """Prints the comparison for the directory from the command line."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=pathlib.Path)
     models = read_runs(parser.parse_args().directory)

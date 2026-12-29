@@ -146,7 +146,7 @@ generator = Generator.from_pretrained('gpt2')
 repetition_operator = Repetition(max_repetitions=2)
 
 prompt = ('The best thing about AI is its ability to learn and adapt. For '
-          'example, AI can learn to play games, write stories, and even create'
+          'example, AI can learn to play games, write stories, and even create '
           'art. This is because AI is constantly learning, learning, learning')
 
 completion = generator.generate(
@@ -431,7 +431,7 @@ prompts can then also be in a plain text file with one prompt per line:
 
 ```yaml
 judge:
-  model: "gpt-4-turbo-preview"
+  model: "gpt-4.1"
   api_key: "sk-..."  # Or set OPENAI_API_KEY env var
 ```
 
@@ -494,7 +494,7 @@ underscores, e.g. `ngram_overlap`.
 | `ProbabilityTrend`        | Backtracks if probability drops below a moving average of recent tokens.     |
 | `Repetition`              | Backtracks on excessive consecutive token repetitions.                       |
 | `NGramOverlap`            | Backtracks when a sequence of N tokens is repeated.                          |
-| `LogitThreshold`          | Backtracks if a chosen token's raw logit value is below a threshold.         |
+| `LogitThreshold`          | Backtracks if a chosen token's logit is below a threshold.                   |
 | `CycleRepetition`         | Backtracks when the same sequence of tokens keeps repeating in a loop.       |
 | `WindowedSurprisal`       | Backtracks if a whole span of recent tokens is unlikely on average.          |
 | `RlPolicyOperator`        | Uses a trained Stable Baselines 3 policy to decide.                          |

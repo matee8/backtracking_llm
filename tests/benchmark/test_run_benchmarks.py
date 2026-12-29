@@ -37,6 +37,21 @@ if __name__ == '__main__':
     run_benchmarks.main()
 """
 
+# Runs a job without reading the task files of lm-eval, which takes seconds.
+FAST_JOB = """
+import functools
+import lm_eval.evaluator
+import run_benchmarks
+from lm_eval.tasks import TaskManager
+
+original_run_job = run_benchmarks.run_job
+
+def run_job(job):
+    lm_eval.evaluator.TaskManager = functools.partial(
+        TaskManager, include_defaults=False)
+    original_run_job(job)
+"""
+
 
 @pytest.fixture
 def script(monkeypatch):
@@ -295,10 +310,14 @@ def test_model_without_jobs_raises(capsys, run, started):
     assert not started
 
 
-def test_failed_job_does_not_stop_the_others(monkeypatch, capsys, script, run,
-                                             tiny_job):
+def test_failed_job_does_not_stop_the_others(monkeypatch, tmp_path, capsys,
+                                             script, run, tiny_job):
+    (tmp_path / 'fast_job.py').write_text(FAST_JOB, encoding='utf-8')
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setattr(script, 'run_job',
+                        importlib.import_module('fast_job').run_job)
     # The export for the IFBench scorer needs a prompt in every question, so
-    # this job fails after it saved its results.
+    # this job fails after it saved its answers.
     jobs = [
         tiny_job('broken', task_name='ifbench'),
         tiny_job('operator', 'ProbabilityThreshold')

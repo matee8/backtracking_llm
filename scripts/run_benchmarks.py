@@ -246,10 +246,6 @@ def run_in_process(job: BenchmarkingConfig) -> bool:
         # Only has an effect after Ctrl+C or SIGTERM.
         process.terminate()
         process.join()
-        if process.exitcode != 0:
-            # The file can be incomplete. The answers are saved separately, so
-            # they are not generated again.
-            get_results_path(job).unlink(missing_ok=True)
     return process.exitcode == 0
 
 
@@ -264,11 +260,13 @@ def run_jobs(jobs: List[BenchmarkingConfig]) -> List[BenchmarkingConfig]:
 
 
 def describe_job(number: int, n_jobs: int, job: BenchmarkingConfig) -> str:
+    """Returns a line with the directory of a job and if it is finished."""
     state = 'finished' if get_results_path(job).exists() else 'not finished'
     return f'[{number}/{n_jobs}] {job.evaluation.output_dir}: {state}'
 
 
 def main() -> None:
+    """Runs or lists the jobs that the command line selects."""
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)

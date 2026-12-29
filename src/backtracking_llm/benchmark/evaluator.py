@@ -1,4 +1,4 @@
-"""Provides a stateless wrapper for runnning lm-eval."""
+"""Provides a stateless wrapper for running lm-eval."""
 
 import copy
 import logging

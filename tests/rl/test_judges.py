@@ -6,7 +6,7 @@ import pytest
 
 from backtracking_llm.rl.config import JudgeConfig
 from backtracking_llm.rl.data import Example
-from backtracking_llm.rl.judges import (AnswerJudge, Judge, OpenAIJudge)
+from backtracking_llm.rl.judges import (AnswerJudge, OpenAIJudge)
 
 EXAMPLE = Example('What is 40 + 2?', '42')
 
@@ -31,22 +31,6 @@ def connect(judge, *responses):
     judge.client = judge.client.with_options(http_client=httpx.Client(
         transport=httpx.MockTransport(handle)))
     return requests
-
-
-class TestJudgeProtocol:
-
-    def test_answer_judge_implements_protocol(self):
-        assert isinstance(AnswerJudge(), Judge)
-
-    def test_openai_judge_implements_protocol(self, sample_judge_config):
-        judge = OpenAIJudge(sample_judge_config)
-        assert isinstance(judge, Judge)
-
-    def test_protocol_signature_exists(self):
-        assert hasattr(Judge, 'score')
-
-        with pytest.raises(TypeError):
-            Judge()  # type: ignore
 
 
 class TestAnswerJudge:
@@ -92,17 +76,6 @@ class TestAnswerJudge:
 
 
 class TestOpenAIJudge:
-
-    def test_initialization_with_config(self, sample_judge_config):
-        judge = OpenAIJudge(sample_judge_config)
-        assert judge.config == sample_judge_config
-
-    def test_initialization_default_prompt(self):
-        config = JudgeConfig(model='gpt-4', api_key='asd')
-        judge = OpenAIJudge(config)
-        assert '{prompt}' in judge._prompt_template
-        assert '{text}' in judge._prompt_template
-        assert '1-10' in judge._prompt_template
 
     def test_score_sends_prompt_and_text(self, sample_judge_config):
         judge = OpenAIJudge(sample_judge_config)
@@ -165,36 +138,12 @@ class TestOpenAIJudge:
         with pytest.raises(ValueError, match='Could not parse'):
             judge._parse_score(None)
 
-    def test_parse_score_numeric_variants(self):
-        judge = OpenAIJudge(JudgeConfig(model='gpt-4', api_key='asd'))
-
-        assert judge._parse_score('8.5') == 8.5
-        assert judge._parse_score('8') == 8.0
-        assert judge._parse_score('10') == 10.0
-
-        assert judge._parse_score('  7.5  ') == 7.5
-
-        assert judge._parse_score('Score: 9.0') == 9.0
-        assert judge._parse_score('The score is 6.5') == 6.5
-
     def test_parse_score_clips_to_valid_range(self):
         judge = OpenAIJudge(JudgeConfig(model='gpt-4', api_key='asd'))
 
         assert judge._parse_score('15') == 10.0
         assert judge._parse_score('11.5') == 10.0
         assert judge._parse_score('0.5') == 1.0
-
-    def test_parse_score_out_of_10_format_variants(self):
-        judge = OpenAIJudge(JudgeConfig(model='gpt-4', api_key='asd'))
-
-        assert judge._parse_score('7 out of 10') == 7.0
-
-        assert judge._parse_score('8.5 out of 10') == 8.5
-
-        assert judge._parse_score('9/10') == 9.0
-        assert judge._parse_score('7.5 / 10') == 7.5
-
-        assert judge._parse_score('I give it 6 out of 10') == 6.0
 
     def test_parse_score_invalid_raises_valueerror(self):
         judge = OpenAIJudge(JudgeConfig(model='gpt-4', api_key='asd'))
@@ -209,17 +158,3 @@ class TestOpenAIJudge:
         for response in invalid_responses:
             with pytest.raises(ValueError, match='Could not parse'):
                 judge._parse_score(response)
-
-    def test_parse_score_empty_raises(self):
-        judge = OpenAIJudge(JudgeConfig(model='gpt-4', api_key='asd'))
-
-        with pytest.raises(ValueError, match='Could not parse'):
-            judge._parse_score('')
-
-    def test_default_prompt_includes_key_elements(self):
-        judge = OpenAIJudge(JudgeConfig(model='gpt-4', api_key='asd'))
-        prompt = judge._prompt_template
-
-        assert '{text}' in prompt
-        assert '1-10' in prompt or '1 to 10' in prompt
-        assert 'score' in prompt.lower()

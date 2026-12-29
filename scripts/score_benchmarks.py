@@ -96,6 +96,7 @@ def collect(directory: pathlib.Path) -> None:
 
 
 def main() -> None:
+    """Runs the step from the command line."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('step', choices=['prepare', 'collect'])
     parser.add_argument('directory', type=pathlib.Path)

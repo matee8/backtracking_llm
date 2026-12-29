@@ -12,14 +12,14 @@ class JudgeConfig:
     This configures the LLM-as-a-Judge system that provides reward signals.
 
     Attributes:
-        model: The model identifier (e.g., 'gpt-4-turbo-preview').
+        model: The model identifier (e.g., 'gpt-4.1').
         max_retries: Maximum number of API call retries.
         timeout: Timeout for API calls in seconds.
         api_key: Optional API key. If None, uses environment variable.
         base_url: Optional base URL for API endpoint.
     """
 
-    model: str = 'gpt-4-turbo-preview'
+    model: str = 'gpt-4.1'
     max_retries: int = 3
     timeout: float = 30.0
     api_key: Optional[str] = None

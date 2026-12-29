@@ -88,6 +88,7 @@ def main() -> None:
                         help='increase logging verbosity')
 
     args = parser.parse_args()
+    setup_logging(args.verbose)
     logger = logging.getLogger('backtracking_llm_cli')
 
     logger.info("Loading model '%s'... This may take a moment.",

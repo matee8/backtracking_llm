@@ -125,7 +125,8 @@ class BenchmarkingConfig:
             or optimize. If None, only a baseline evaluation is run (if
             `run_baseline` is True).
         operator_params: A dictionary of fixed keyword arguments to pass to the
-            operator's constructor. Useful for single-run evaluations.
+            operator's constructor. Useful for single-run evaluations. Cannot
+            be combined with `hpo`.
         model_kwargs: A dictionary of keyword arguments to pass directly to the
             Hugging Face `from_pretrained` method. A `device_map` replaces
             `device`.
@@ -134,6 +135,9 @@ class BenchmarkingConfig:
         evaluation: The configuration for the evaluation tasks.
         hpo: The optional configuration for hyperparameter optimization. If
             None, no HPO will be performed.
+
+    Raises:
+        ValueError: If `operator_params` is given with `hpo`.
     """
     model_name_or_path: str
     model_kwargs: Dict[str, Any] = dataclasses.field(default_factory=dict)
@@ -145,3 +149,10 @@ class BenchmarkingConfig:
         default_factory=GenerationConfig)
     evaluation: EvaluationConfig = dataclasses.field(kw_only=True)
     hpo: Optional[HPOConfig] = None
+
+    def __post_init__(self) -> None:
+        """Checks that no operator parameter would be ignored."""
+        if self.hpo and self.operator_params:
+            raise ValueError(
+                '`operator_params` and `hpo` cannot be combined, because '
+                'tuning only uses the parameters in `search_space`')

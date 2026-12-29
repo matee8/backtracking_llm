@@ -431,7 +431,7 @@ prompts can then also be in a plain text file with one prompt per line:
 
 ```yaml
 judge:
-  model: "gpt-4-turbo-preview"
+  model: "gpt-4.1"
   api_key: "sk-..."  # Or set OPENAI_API_KEY env var
 ```
 

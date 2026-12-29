@@ -103,3 +103,12 @@ class TestBenchmarkingConfig:
     def test_missing_evaluation_raises_error(self):
         with pytest.raises(TypeError, match='evaluation'):
             config.BenchmarkingConfig(model_name_or_path='test-model')
+
+    def test_hpo_with_operator_params_raises_error(self):
+        with pytest.raises(ValueError, match='`operator_params` and `hpo`'):
+            config.BenchmarkingConfig(
+                model_name_or_path='test-model',
+                evaluation=config.EvaluationConfig(tasks=['task1']),
+                operator_params={'backtrack_count': 2},
+                hpo=config.HPOConfig(
+                    n_trials=1, search_space={'min_probability': [0.1, 0.2]}))

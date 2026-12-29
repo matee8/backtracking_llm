@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+-   Operators raise an `IndexError` if `position` is too high, instead of
+    logging a warning and not backtracking. The `Generator` always passes a
+    valid position.
+
 ### Fixed
 
 -   With `apply_chat_template`, benchmarks stop again at stop texts that cut out

@@ -5,7 +5,6 @@ to make backtracking decisions during text generation. These operators bridge
 trained RL agents with the existing generation pipeline.
 """
 
-import logging
 from pathlib import Path
 from typing import List
 
@@ -14,8 +13,6 @@ from stable_baselines3 import PPO
 from torch import Tensor
 
 from backtracking_llm.rl import features
-
-logger = logging.getLogger(__name__)
 
 
 class RlPolicyOperator:

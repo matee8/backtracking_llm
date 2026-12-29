@@ -29,11 +29,6 @@ def base_token() -> str:
     return 'hello'
 
 
-@pytest.fixture
-def low_margin_probabilities() -> Tensor:
-    return torch.tensor([0.35, 0.32, 0.18, 0.15])
-
-
 class TestNeverOperator:
     """Test suite for the Never operator."""
 
@@ -338,24 +333,6 @@ def test_init_raises_error_for_invalid_backtrack_count(
         op_class(backtrack_count=invalid_count)
 
 
-OPERATORS_WITH_OOB_HANDLING = [
-    (ProbabilityThreshold),
-    (LogitThreshold),
-    (ProbabilityDrop),
-    (ProbabilityTrend),
-    (WindowedSurprisal),
-]
-
-
-@pytest.mark.parametrize('op_class', OPERATORS_WITH_OOB_HANDLING)
-def test_handles_out_of_bounds_position(caplog, op_class, base_logits: Tensor,
-                                        base_probabilities: Tensor) -> None:
-    op = op_class()
-    result = op(base_logits, base_probabilities, 5, 'hello')
-    assert result == 0
-    assert 'out of bounds' in caplog.text
-
-
 OPERATOR_TEST_CASES = [
     (ProbabilityThreshold, {
         'min_probability': 0.05,
@@ -517,24 +494,6 @@ def test_backtrack_past_first_token_restores_initial_state(make_operator):
     assert feed(op, steps) == expected
 
 
-def test_probability_trend_backtrack_removes_out_of_bounds_position():
-    op = ProbabilityTrend(window_size=4, drop_threshold=0.5)
-    feed(op, [(0.9, 'a'), (0.9, 'b')])
-    op(torch.zeros(2), torch.tensor([0.5, 0.5]), 99, 'x')
-
-    op.backtrack(1)
-
-    assert feed(op, [(0.1, 'c')]) == [1]
-
-
-def test_probability_trend_ignores_out_of_bounds_positions_in_average():
-    op = ProbabilityTrend(window_size=4, drop_threshold=0.5)
-    feed(op, [(0.9, 'a'), (0.9, 'b')])
-    op(torch.zeros(2), torch.tensor([0.5, 0.5]), 99, 'x')
-
-    assert feed(op, [(0.8, 'c'), (0.1, 'd')]) == [0, 1]
-
-
 @pytest.mark.parametrize('make_operator', STATEFUL_OPERATORS)
 def test_reset_restores_initial_state(make_operator):
     steps = KEPT_STEPS + LATER_STEPS
@@ -650,12 +609,10 @@ def test_windowed_surprisal_removes_from_first_unlikely_token(
     assert results[-1] == expected
 
 
-def test_windowed_surprisal_needs_full_window_of_known_tokens():
+def test_windowed_surprisal_needs_full_window():
     op = WindowedSurprisal(max_surprisal=1.0, window_size=2)
-    feed(op, [(0.1, 'a')])
-    op(torch.zeros(2), torch.tensor([0.5, 0.5]), 99, 'x')
 
-    assert feed(op, [(0.1, 'b'), (0.1, 'c')]) == [0, 2]
+    assert feed(op, [(0.1, 'a'), (0.1, 'b')]) == [0, 2]
 
 
 @pytest.mark.parametrize('kwargs', [

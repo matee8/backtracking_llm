@@ -1,13 +1,10 @@
 """Provides logic for resolving operator class names to types."""
 
 import importlib
-import logging
 from typing import Type
 
 from backtracking_llm import decision
 from backtracking_llm.decision import Operator
-
-logger = logging.getLogger(__name__)
 
 
 def resolve_operator_class(name: str) -> Type[Operator]:

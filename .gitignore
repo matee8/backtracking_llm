@@ -209,11 +209,6 @@ __marimo__/
 # NixOS direnv symlinks
 .direnv
 
-# cProfile
-program.prof
-baseline.prof
-complex.prof
-
 # Benchmarking
 benchmark_results/
 experiment.yaml

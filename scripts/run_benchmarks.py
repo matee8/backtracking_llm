@@ -246,10 +246,6 @@ def run_in_process(job: BenchmarkingConfig) -> bool:
         # Only has an effect after Ctrl+C or SIGTERM.
         process.terminate()
         process.join()
-        if process.exitcode != 0:
-            # The file can be incomplete. The answers are saved separately, so
-            # they are not generated again.
-            get_results_path(job).unlink(missing_ok=True)
     return process.exitcode == 0
 
 

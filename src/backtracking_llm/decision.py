@@ -116,13 +116,6 @@ class ProbabilityThreshold:
         """Implements the Operator protocol by checking whether the last chosen
         token's probability is below the pre-configured threshold.
         """
-        if not 0 <= position < probabilities.shape[0]:
-            logger.warning(
-                'Chosen token position %d is out of bounds for '
-                'probability tensor of size %d.', position,
-                probabilities.shape[0])
-            return 0
-
         if probabilities[position].item() < self.min_probability:
             return self.backtrack_count
 
@@ -264,27 +257,18 @@ class ProbabilityDrop:
         if self.backtrack_count < 1:
             raise ValueError('`backtrack_count` must be positive')
 
-        self._history: List[Optional[float]] = []
+        self._history: List[float] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
         """Implements the Operator protocol by comparing the the current token's
         probability to the previous one.
         """
-        if not 0 <= position < probabilities.shape[0]:
-            logger.warning(
-                'Chosen token position %d is out of bounds for '
-                'probability tensor of size %d.', position,
-                probabilities.shape[0])
-            self._history.append(None)
-            return 0
-
         current_probability = probabilities[position].item()
         backtrack = False
 
-        last_probability = self._history[-1] if self._history else None
-        if last_probability is not None:
-            threshold = last_probability * (1.0 - self.max_drop)
+        if self._history:
+            threshold = self._history[-1] * (1.0 - self.max_drop)
             if current_probability < threshold:
                 backtrack = True
 
@@ -336,25 +320,17 @@ class ProbabilityTrend:
         if self.backtrack_count < 1:
             raise ValueError('`backtrack_count` must be positive')
 
-        self._history: List[Optional[float]] = []
+        self._history: List[float] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
         """Implements the Operator protocol by checking if the current
         probability has dropped below a historical trend.
         """
-        if not 0 <= position < probabilities.shape[0]:
-            logger.warning(
-                'Chosen token position %d is out of bounds for '
-                'probability tensor of size %d.', position,
-                probabilities.shape[0])
-            self._history.append(None)
-            return 0
-
         current_probability = probabilities[position].item()
         backtrack = False
 
-        window = [p for p in self._history[-self.window_size:] if p is not None]
+        window = self._history[-self.window_size:]
         if len(window) >= self.window_size // 2:
             historical_mean = sum(window) / len(window)
             threshold = historical_mean * self.drop_threshold
@@ -455,10 +431,6 @@ class NGramOverlap:
         """
         self._tokens.append(token)
 
-        if len(self._tokens) < self.ngram_size:
-            self._new_ngrams.append(None)
-            return 0
-
         current_ngram = tuple(self._tokens[-self.ngram_size:])
 
         if current_ngram in self._seen_ngrams:
@@ -507,12 +479,6 @@ class LogitThreshold:
         """Implements the Operator protocol by checking whether the last chosen
         token's logit is below the pre-configured threshold.
         """
-        if not 0 <= position < logits.shape[0]:
-            logger.warning(
-                'Chosen token position %d is out of bounds for '
-                'logits tensor of size %d.', position, logits.shape[0])
-            return 0
-
         if logits[position].item() < self.min_logit:
             return self.backtrack_count
 
@@ -636,26 +602,18 @@ class WindowedSurprisal:
         if self.window_size < 1:
             raise ValueError('`window_size` must be positive')
 
-        self._history: List[Optional[float]] = []
+        self._history: List[float] = []
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
         """Implements the Operator protocol by checking whether the average
         surprisal of the latest tokens is above the pre-configured limit.
         """
-        if not 0 <= position < probabilities.shape[0]:
-            logger.warning(
-                'Chosen token position %d is out of bounds for '
-                'probability tensor of size %d.', position,
-                probabilities.shape[0])
-            self._history.append(None)
-            return 0
-
         probability = probabilities[position].item()
         self._history.append(-math.log(probability) if probability >
                              0.0 else math.inf)
 
-        window = [s for s in self._history[-self.window_size:] if s is not None]
+        window = self._history[-self.window_size:]
         if len(window) < self.window_size:
             return 0
 

@@ -46,9 +46,9 @@ class EvaluationConfig:
             tasks, such as `mmlu_pro_math`. Not allowed together with `limit`.
         output_dir: The directory where evaluation results will be saved.
         apply_chat_template: Whether to format prompts with the chat template of
-            the tokenizer. Instruction-tuned models need it. The stop texts of
-            the tasks are then ignored, and `aime24` and `aime25` ask for the
-            answer in `\\boxed{}`.
+            the tokenizer. Instruction-tuned models need it. Stop texts that
+            separate questions, such as `Question:`, are then ignored, and
+            `aime24` and `aime25` ask for the answer in `\\boxed{}`.
         enable_thinking: Whether the chat template turns thinking on. If None,
             the template decides.
         think_end_token: The token with which the model ends its thinking, such

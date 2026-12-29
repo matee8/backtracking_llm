@@ -17,6 +17,9 @@ and this project adheres to
 -   Benchmarks write their results file last and in one step. After an
     interruption, it could be incomplete, or exist without the files for the
     IFBench and LiveCodeBench scorers.
+-   `backtracking-llm-benchmark` rejects unknown settings at the top level of
+    the configuration file. A misspelled `operator_to_tune` was ignored, so
+    only the baseline ran.
 
 ## [0.4.1] - 2026-12-27
 

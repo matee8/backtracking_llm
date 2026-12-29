@@ -36,10 +36,16 @@ class Operator(Protocol):
                  token: str) -> int:
         """Determines whether to backtrack based on the latest generated token.
 
+        Only the n most likely tokens are passed, where n is at most `top_k`.
+        They are sorted from the highest to the lowest logit, after temperature
+        and without banned tokens.
+
         Args:
-            logits: The raw logits from the model for the current token.
-            probabilities: The probabilities for the current token.
-            position: The position of the chosen token.
+            logits: The logits of these tokens, of shape (n,).
+            probabilities: The probabilities of these tokens, of shape (n,).
+                They add up to 1.
+            position: The index of the chosen token in `logits` and
+                `probabilities`. It is not a token ID.
             token: The string representation of the chosen token.
 
         Returns:
@@ -261,7 +267,7 @@ class ProbabilityDrop:
 
     def __call__(self, logits: Tensor, probabilities: Tensor, position: int,
                  token: str) -> int:
-        """Implements the Operator protocol by comparing the the current token's
+        """Implements the Operator protocol by comparing the current token's
         probability to the previous one.
         """
         current_probability = probabilities[position].item()
@@ -394,7 +400,7 @@ class Repetition:
 
 @dataclasses.dataclass(unsafe_hash=True)
 class NGramOverlap:
-    """An operator that bactracks when a sequence of tokens is repeated.
+    """An operator that backtracks when a sequence of tokens is repeated.
 
     Attributes:
         ngram_size: The size of the token sequences to track. Must be an integer

@@ -26,8 +26,8 @@ class RlPolicyOperator:
 
     Attributes:
         model: The loaded Stable Baselines 3 policy model.
-        action_space_size: The maximum number of tokens that can be backtracked
-            in a single action (derived from policy action space).
+        action_space_size: The number of actions of the policy. An action is
+            the number of tokens to remove, starting at 0.
     """
 
     def __init__(self, policy_path: Path, max_seq_length: int = 512) -> None:
@@ -75,19 +75,15 @@ class RlPolicyOperator:
         indicating how many tokens to backtrack (0 = no backtrack).
 
         Args:
-            logits: The raw logits from the model for the current token.
-                Shape: (vocab_size,)
-            probabilities: The probabilities for the current token.
-                Shape: (vocab_size,)
-            position: The position of the chosen token in the probabilities
-                tensor.
+            logits: The logits of the most likely tokens, in descending order.
+                Shape: (n,), where n is at most `top_k`
+            probabilities: The probabilities of the same tokens.
+                Shape: (n,)
+            position: The index of the chosen token in `probabilities`.
             token: The string representation of the chosen token.
 
         Returns:
             Number of tokens to backtrack (0 to max_backtrack).
-
-        Raises:
-            ValueError: If observation construction fails.
         """
         self._tokens.append(token)
 

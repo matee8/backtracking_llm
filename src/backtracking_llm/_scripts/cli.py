@@ -44,7 +44,7 @@ def setup_logging(verbosity: int) -> None:
 
 def main() -> None:
     parser = ArgumentParser(
-        description=('run an interactive chat session with a'
+        description=('run an interactive chat session with a '
                      'backtracking-enabled LLM'),
         formatter_class=ArgumentDefaultsHelpFormatter,
     )
@@ -72,7 +72,7 @@ def main() -> None:
         type=int,
         default=50,
         help=
-        ('controls the sampling strategy by limiting the next token prediction'
+        ('controls the sampling strategy by limiting the next token prediction '
          'pool'))
     parser.add_argument(
         '--top-p',
@@ -98,8 +98,9 @@ def main() -> None:
             generator = Generator.from_pretrained(args.model_name)
         except Exception as e:
             logger.error('Failed to load the model: %s.', e, exc_info=True)
-            logger.error('Please ensure the model name is correct, dependencies'
-                         'are installed, and you have an internet connection.')
+            logger.error(
+                'Please ensure the model name is correct, dependencies '
+                'are installed, and you have an internet connection.')
             sys.exit(1)
 
     chat_pipeline = ChatPipeline(generator)
@@ -134,7 +135,9 @@ def main() -> None:
         except (EOFError, KeyboardInterrupt):
             break
         except Exception as e:
-            logger.error('\nAn unexpected error occured: %s.', e, exc_info=True)
+            logger.error('\nAn unexpected error occurred: %s.',
+                         e,
+                         exc_info=True)
             break
 
     print('\nExiting chat session.')

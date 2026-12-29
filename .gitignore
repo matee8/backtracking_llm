@@ -212,11 +212,19 @@ __marimo__/
 # Benchmarking
 benchmark_results/
 experiment.yaml
+/scoring/
 
 # RL training
 prompts.txt
+prompts.jsonl
 rl_config.yaml
+rl_output/
 test_rl_output
+
+# Output of the examples
+benchmark_example_results/
+example_prompts.jsonl
+rl_example_output/
 
 # Output of scripts/check_gpu.py
 /logs/

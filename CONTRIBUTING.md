@@ -7,8 +7,8 @@ feature, or writing code, this document will guide you through the process.
 ## Code of Conduct
 
 This project and everyone participating in it is governed by a
-[Code of Conduct](CODE_OF_CONDUCT.md). By participating, you are expect to
-uphold to this code.
+[Code of Conduct](CODE_OF_CONDUCT.md). By participating, you are expected
+to uphold this code.
 
 ## How Can I Contribute?
 

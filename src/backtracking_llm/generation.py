@@ -372,6 +372,9 @@ class GenerationSession:
         Returns:
             StepResult with token information and backtracking request.
         """
+        # Like transformers, because rounding at 16-bit changes probabilities.
+        next_token_logits = next_token_logits.float()
+
         if self.presence_penalty != 0:
             generated_ids = self._input_ids[0, self.prompt_length:]
             next_token_logits = next_token_logits.clone()

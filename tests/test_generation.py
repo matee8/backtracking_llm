@@ -633,6 +633,24 @@ def test_generate_applies_top_p(mock_model, mock_tokenizer):
     assert generated_ids.tolist() == [0] * 50
 
 
+def test_tokens_are_sampled_at_32_bit(mock_model, mock_tokenizer):
+    logits = torch.tensor([20.0, 19.875, 18.5, 17.125], dtype=torch.bfloat16)
+    mock_model.return_value.logits = logits.view(1, 1, -1)
+    operator = Mock(spec=Operator, return_value=0)
+    session = GenerationSession(mock_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                operator=operator,
+                                temperature=0.7)
+
+    result = session.step()
+
+    # At 16-bit, dividing by the temperature would already round the logits.
+    expected = logits.float() / 0.7
+    torch.testing.assert_close(operator.call_args.args[0], expected)
+    torch.testing.assert_close(result.probabilities, expected.softmax(-1))
+
+
 def test_presence_penalty_matches_separate_calculation(tiny_model,
                                                        mock_tokenizer):
     mock_tokenizer.eos_token_id = -1

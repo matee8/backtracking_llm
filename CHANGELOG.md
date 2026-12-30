@@ -23,6 +23,9 @@ and this project adheres to
 
 ### Fixed
 
+-   Tokens are sampled from 32-bit logits, as in `transformers`. At 16-bit,
+    rounding slightly changed the probabilities, so models in half precision can
+    now generate other texts with the same seed.
 -   With `apply_chat_template`, benchmarks stop again at stop texts that cut out
     a short answer, such as the "." of `triviaqa`. Version 0.4.1 ignored all
     stop texts. Those that separate questions, such as "Question:", are still

@@ -345,8 +345,9 @@ Run a command again to continue after an interruption, or to retry failed jobs.
 Compare each phase on its own. The comparison stops with an error if a directory
 contains several phases, or the same answer twice.
 
-With `--baseline-only`, a phase runs without operators, and `final` needs no
-chosen settings. The phase `validate` runs IFEval, to compare with published
+With `--baseline-only`, a phase runs without operators, and needs no chosen
+settings. The phase `aime` runs AIME for Qwen3.5-2B with up to 32,768 tokens per
+answer, and needs a GPU with 16 GB. The phase `validate` runs IFEval, to compare with published
 scores. It needs `uv pip install langdetect immutabledict`.
 
 To load a model in 4 bits, add:

@@ -28,7 +28,7 @@ from backtracking_llm.benchmark.runner import BenchmarkRunner
 
 OUTPUT_DIR = pathlib.Path('benchmark_results')
 
-# The settings that `final` uses for each Qwen model, as names from
+# The settings that `final` and `aime` use for each Qwen model, as names from
 # `CONFIGURATIONS`. Choose the best one of each operator after `tune`, e.g.
 # 'qwen3.5-2b': ['ProbabilityThreshold_0.05', 'WindowedSurprisal_2.0'].
 CHOSEN_CONFIGURATIONS: Dict[str, List[str]] = {}
@@ -93,11 +93,13 @@ class Benchmark:
         tasks: The names of the lm-eval tasks.
         samples: The question numbers of each task, or None for all questions.
         seeds: The seeds to answer the questions with.
+        max_new_tokens: The token limit of an answer.
     """
     name: str
     tasks: List[str]
     samples: Optional[Dict[str, List[int]]] = None
     seeds: Tuple[int, ...] = (0,)
+    max_new_tokens: int = check_gpu.MAX_ANSWER_TOKENS
 
 
 def select_mmlu_pro(start: int, stop: int) -> Benchmark:
@@ -114,6 +116,7 @@ MMLU_PRO_SHORT = select_mmlu_pro(20, 40)
 IFBENCH = Benchmark('ifbench', ['ifbench'])
 IFEVAL = Benchmark('ifeval', ['ifeval'])
 AIME = Benchmark('aime', ['aime24', 'aime25'], seeds=(0, 1))
+AIME_LONG = dataclasses.replace(AIME, max_new_tokens=32768)
 # The newest questions come first.
 LIVECODEBENCH = Benchmark('livecodebench_v6', ['livecodebench_v6'],
                           {'livecodebench_v6': list(range(175))})
@@ -128,9 +131,14 @@ PHASES: Dict[str, Dict[str, List[Benchmark]]] = {
     },
     'final': {
         'qwen3.5-0.8b': [MMLU_PRO_FINAL, IFBENCH],
-        'qwen3.5-2b': [MMLU_PRO_FINAL, IFBENCH, AIME],
+        'qwen3.5-2b': [MMLU_PRO_FINAL, IFBENCH],
         'qwen3.5-4b': [MMLU_PRO_FINAL, IFBENCH, AIME, LIVECODEBENCH],
         'nanbeige4.3-3b': [MMLU_PRO_SHORT],
+    },
+    # With the usual limit, 87% of these answers were unfinished. The higher one
+    # needs a GPU with 16 GB.
+    'aime': {
+        'qwen3.5-2b': [AIME_LONG],
     },
     'thinking': {
         'qwen3.5-0.8b': [IFBENCH],
@@ -148,7 +156,7 @@ def get_configurations(phase: str, model_name: str,
     """Returns the names of the configurations to run.
 
     Raises:
-        ValueError: If the settings for `final` were not chosen yet.
+        ValueError: If the settings for `final` and `aime` were not chosen yet.
     """
     if baseline_only or phase == 'validate':
         return ['baseline']
@@ -161,7 +169,7 @@ def get_configurations(phase: str, model_name: str,
                   if model_name == 'nanbeige4.3-3b' else model_name)
     if not CHOSEN_CONFIGURATIONS.get(tuned_name):
         raise ValueError(
-            f'`final` for {model_name} needs the settings chosen for '
+            f'`{phase}` for {model_name} needs the settings chosen for '
             f'{tuned_name}. Run `tune`, compare the results, and add the best '
             'settings to `CHOSEN_CONFIGURATIONS` in this script')
     return ['baseline', *CHOSEN_CONFIGURATIONS[tuned_name]]
@@ -182,7 +190,7 @@ def create_job(phase: str, model_name: str, configuration: str,
         run_baseline=operator is None,
         operator_to_tune=operator,
         operator_params=operator_params,
-        generation=GenerationConfig(max_new_tokens=check_gpu.MAX_ANSWER_TOKENS,
+        generation=GenerationConfig(max_new_tokens=benchmark.max_new_tokens,
                                     temperature=model['temperature'],
                                     top_k=check_gpu.TOP_K,
                                     top_p=check_gpu.TOP_P),
@@ -204,7 +212,7 @@ def create_jobs(phase: str,
     the baseline.
 
     Raises:
-        ValueError: If the settings for `final` were not chosen yet.
+        ValueError: If the settings for `final` and `aime` were not chosen yet.
     """
     return [
         create_job(phase, model_name, configuration, benchmark, seed)

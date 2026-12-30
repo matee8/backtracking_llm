@@ -177,9 +177,10 @@ def test_questions_never_change(script):
     ('tune', 'qwen3.5-2b', 5),
     ('tune', 'qwen3.5-4b', 5),
     ('final', 'qwen3.5-0.8b', 6),
-    ('final', 'qwen3.5-2b', 12),
+    ('final', 'qwen3.5-2b', 6),
     ('final', 'qwen3.5-4b', 15),
     ('final', 'nanbeige4.3-3b', 3),
+    ('aime', 'qwen3.5-2b', 6),
     ('thinking', 'qwen3.5-0.8b', 2),
     ('validate', 'qwen3.5-0.8b', 1),
     ('validate', 'qwen3.5-2b', 1),
@@ -196,8 +197,20 @@ def test_every_job_has_its_own_directory(script):
     directories = {job.evaluation.output_dir for job in create_all_jobs(script)}
 
     assert len(directories) == 55
-    assert ('benchmark_results/final/qwen3.5-2b/ProbabilityThreshold_0.1/'
+    assert ('benchmark_results/aime/qwen3.5-2b/ProbabilityThreshold_0.1/'
             'aime_seed1') in directories
+
+
+def test_only_the_aime_phase_has_a_higher_token_limit(script):
+    limits = {
+        phase: {
+            job.generation.max_new_tokens
+            for job in script.create_jobs(phase, list(models))
+        } for phase, models in script.PHASES.items()
+    }
+
+    assert limits.pop('aime') == {32768}
+    assert all(limit == {8192} for limit in limits.values())
 
 
 def test_every_job_has_valid_operator_settings(script):
@@ -226,7 +239,8 @@ def test_validation_runs_the_baseline_on_all_ifeval_questions(script):
         assert job.generation == final_job.generation
 
 
-@pytest.mark.parametrize('phase', ['tune', 'final', 'thinking', 'validate'])
+@pytest.mark.parametrize('phase',
+                         ['tune', 'final', 'aime', 'thinking', 'validate'])
 def test_baseline_only_creates_the_same_baseline_jobs(script, phase):
     models = list(script.PHASES[phase])
 
@@ -293,7 +307,7 @@ def test_baseline_only_needs_no_chosen_settings(monkeypatch, script, run,
     directory = 'benchmark_results/final/qwen3.5-0.8b/baseline'
 
     output = run('final', '--baseline-only', '--dry-run')
-    assert len(output.splitlines()) == 12
+    assert len(output.splitlines()) == 10
     assert not started
 
     run('final', '--baseline-only', '--model', 'qwen3.5-0.8b')

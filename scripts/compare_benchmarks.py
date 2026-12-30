@@ -23,7 +23,7 @@ TASK_GROUPS = ('mmlu_pro', 'aime')
 N_RESAMPLES = 10_000
 # The directories that `run_benchmarks.py` creates. Importing them from there
 # would load PyTorch.
-PHASES = ('tune', 'final', 'thinking', 'validate')
+PHASES = ('tune', 'final', 'aime', 'thinking', 'validate')
 
 # The task, the number of the question and the seed.
 Key = Tuple[str, int, int]

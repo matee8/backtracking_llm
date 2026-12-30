@@ -94,12 +94,15 @@ class Benchmark:
         samples: The question numbers of each task, or None for all questions.
         seeds: The seeds to answer the questions with.
         max_new_tokens: The token limit of an answer.
+        extra_configurations: The names of configurations to run in addition to
+            those of the phase.
     """
     name: str
     tasks: List[str]
     samples: Optional[Dict[str, List[int]]] = None
     seeds: Tuple[int, ...] = (0,)
     max_new_tokens: int = check_gpu.MAX_ANSWER_TOKENS
+    extra_configurations: Tuple[str, ...] = ()
 
 
 def select_mmlu_pro(start: int, stop: int) -> Benchmark:
@@ -114,6 +117,9 @@ MMLU_PRO_TUNE = select_mmlu_pro(0, 20)
 MMLU_PRO_FINAL = select_mmlu_pro(20, 92)
 MMLU_PRO_SHORT = select_mmlu_pro(20, 40)
 IFBENCH = Benchmark('ifbench', ['ifbench'])
+# Most unfinished answers of the two smallest models end in an exact loop here.
+IFBENCH_LOOPS = dataclasses.replace(IFBENCH,
+                                    extra_configurations=('CycleRepetition',))
 IFEVAL = Benchmark('ifeval', ['ifeval'])
 AIME = Benchmark('aime', ['aime24', 'aime25'], seeds=(0, 1))
 AIME_LONG = dataclasses.replace(AIME, max_new_tokens=32768)
@@ -130,8 +136,8 @@ PHASES: Dict[str, Dict[str, List[Benchmark]]] = {
         'qwen3.5-4b': [MMLU_PRO_TUNE],
     },
     'final': {
-        'qwen3.5-0.8b': [MMLU_PRO_FINAL, IFBENCH],
-        'qwen3.5-2b': [MMLU_PRO_FINAL, IFBENCH],
+        'qwen3.5-0.8b': [MMLU_PRO_FINAL, IFBENCH_LOOPS],
+        'qwen3.5-2b': [MMLU_PRO_FINAL, IFBENCH_LOOPS],
         'qwen3.5-4b': [MMLU_PRO_FINAL, IFBENCH, AIME, LIVECODEBENCH],
         'nanbeige4.3-3b': [MMLU_PRO_SHORT],
     },
@@ -153,7 +159,7 @@ PHASES: Dict[str, Dict[str, List[Benchmark]]] = {
 
 def get_configurations(phase: str, model_name: str,
                        baseline_only: bool) -> List[str]:
-    """Returns the names of the configurations to run.
+    """Returns the names of the configurations to run on every benchmark.
 
     Raises:
         ValueError: If the settings for `final` and `aime` were not chosen yet.
@@ -214,14 +220,17 @@ def create_jobs(phase: str,
     Raises:
         ValueError: If the settings for `final` and `aime` were not chosen yet.
     """
-    return [
-        create_job(phase, model_name, configuration, benchmark, seed)
-        for model_name in model_names
-        for benchmark in PHASES[phase][model_name]
-        for seed in benchmark.seeds
-        for configuration in get_configurations(phase, model_name,
-                                                baseline_only)
-    ]
+    jobs = []
+    for model_name in model_names:
+        configurations = get_configurations(phase, model_name, baseline_only)
+        for benchmark in PHASES[phase][model_name]:
+            extra = () if baseline_only else benchmark.extra_configurations
+            jobs += [
+                create_job(phase, model_name, configuration, benchmark, seed)
+                for seed in benchmark.seeds
+                for configuration in [*configurations, *extra]
+            ]
+    return jobs
 
 
 def get_results_path(job: BenchmarkingConfig) -> pathlib.Path:

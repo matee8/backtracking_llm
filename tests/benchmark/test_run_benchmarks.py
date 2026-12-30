@@ -176,8 +176,8 @@ def test_questions_never_change(script):
     ('tune', 'qwen3.5-0.8b', 5),
     ('tune', 'qwen3.5-2b', 5),
     ('tune', 'qwen3.5-4b', 5),
-    ('final', 'qwen3.5-0.8b', 6),
-    ('final', 'qwen3.5-2b', 6),
+    ('final', 'qwen3.5-0.8b', 7),
+    ('final', 'qwen3.5-2b', 7),
     ('final', 'qwen3.5-4b', 15),
     ('final', 'nanbeige4.3-3b', 3),
     ('aime', 'qwen3.5-2b', 6),
@@ -196,9 +196,22 @@ def test_phases_have_the_planned_jobs(script, phase, model, n_jobs):
 def test_every_job_has_its_own_directory(script):
     directories = {job.evaluation.output_dir for job in create_all_jobs(script)}
 
-    assert len(directories) == 55
+    assert len(directories) == 57
     assert ('benchmark_results/aime/qwen3.5-2b/ProbabilityThreshold_0.1/'
             'aime_seed1') in directories
+
+
+def test_final_runs_cycle_repetition_only_on_ifbench(script):
+    directories = [
+        job.evaluation.output_dir
+        for job in script.create_jobs('final', list(script.PHASES['final']))
+        if job.operator_to_tune == 'CycleRepetition'
+    ]
+
+    assert directories == [
+        f'benchmark_results/final/{model}/CycleRepetition/ifbench_seed0'
+        for model in ('qwen3.5-0.8b', 'qwen3.5-2b')
+    ]
 
 
 def test_only_the_aime_phase_has_a_higher_token_limit(script):

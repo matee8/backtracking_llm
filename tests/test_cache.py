@@ -269,6 +269,7 @@ def test_random_batch_matches_generation_without_rollback(
         'operator': ProbabilityThreshold(0.05, backtrack_count),
         'temperature': 0.7,
         'max_new_tokens': 20,
+        'presence_penalty': 1.0,
     }
 
     outputs = generator.generate_batch(prompts, 3, seeds=range(8), **settings)

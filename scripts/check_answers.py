@@ -186,6 +186,21 @@ def compute_logits(model: Any, prompt_ids: Tensor,
         yield model.get_output_embeddings()(chunk).float()
 
 
+def apply_presence_penalty(logits: Tensor, text_ids: Tensor, start: int,
+                           penalty: float) -> None:
+    """Lowers the logits of the tokens that the answer already contained.
+
+    Args:
+        logits: The logits from which the tokens after the first `start` ones
+            were chosen, of shape (n, vocab_size). They are changed in place.
+        text_ids: The token IDs of the answer.
+        start: The number of tokens before the first row of `logits`.
+        penalty: The value to subtract, once for each distinct token.
+    """
+    for i, row in enumerate(logits):
+        row[text_ids[:start + i]] -= penalty
+
+
 def check_tokens(logits: Tensor, token_ids: Tensor, settings: Dict[str, Any],
                  max_banned: int) -> TokenStatistics:
     """Compares chosen tokens with the logits they were chosen from.
@@ -232,12 +247,19 @@ def check_tokens(logits: Tensor, token_ids: Tensor, settings: Dict[str, Any],
 def check_answer(model: Any, answer: Answer, prompt_ids: Tensor,
                  text_ids: Tensor) -> TokenStatistics:
     """Checks every token of an answer."""
-    chunks = [
-        check_tokens(logits, chosen.to(logits.device), answer.settings,
-                     answer.max_banned)
-        for logits, chosen in zip(compute_logits(model, prompt_ids, text_ids),
-                                  text_ids.split(CHUNK_SIZE))
-    ]
+    text_ids = text_ids.to(model.device)
+    prompt_ids = prompt_ids.to(model.device)
+    # Older files do not contain this setting.
+    penalty = answer.settings.get('presence_penalty', 0.0)
+    chunks = []
+    start = 0
+    for logits, chosen in zip(compute_logits(model, prompt_ids, text_ids),
+                              text_ids.split(CHUNK_SIZE)):
+        if penalty != 0:
+            apply_presence_penalty(logits, text_ids, start, penalty)
+        chunks.append(
+            check_tokens(logits, chosen, answer.settings, answer.max_banned))
+        start += len(chosen)
     return TokenStatistics(
         *(torch.cat([getattr(chunk, field.name)
                      for chunk in chunks]).cpu()

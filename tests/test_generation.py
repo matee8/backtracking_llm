@@ -633,6 +633,103 @@ def test_generate_applies_top_p(mock_model, mock_tokenizer):
     assert generated_ids.tolist() == [0] * 50
 
 
+def test_presence_penalty_matches_separate_calculation(tiny_model,
+                                                       mock_tokenizer):
+    mock_tokenizer.eos_token_id = -1
+    session = GenerationSession(tiny_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                temperature=0.0,
+                                presence_penalty=1.5)
+    token_ids = session.token_ids[0].tolist()
+    n_prompt = len(token_ids)
+    without_penalty = []
+
+    for _ in range(20):
+        with torch.inference_mode():
+            logits = tiny_model(torch.tensor([token_ids]),
+                                use_cache=False).logits[0, -1].tolist()
+        without_penalty.append(logits.index(max(logits)))
+        for token_id in set(token_ids[n_prompt:]):
+            logits[token_id] -= 1.5
+        token_ids.append(logits.index(max(logits)))
+        session.step()
+
+    assert session.token_ids[0].tolist() == token_ids
+    assert without_penalty != token_ids[n_prompt:]
+
+
+def test_presence_penalty_ignores_the_prompt(mock_model, mock_tokenizer):
+    session = GenerationSession(mock_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                temperature=0.0,
+                                presence_penalty=1.5)
+    prompt_id = int(session.token_ids[0, -1])
+    logits = torch.zeros(10)
+    logits[prompt_id] = 1.0
+    mock_model.return_value.logits = logits.view(1, 1, -1)
+
+    assert session.step().token_id == prompt_id
+    assert session.step().token_id != prompt_id
+
+
+def test_presence_penalty_counts_repeated_tokens_once(mock_model,
+                                                      mock_tokenizer):
+    mock_model.return_value.logits = torch.tensor([5.0, 3.0]).view(1, 1, -1)
+    session = GenerationSession(mock_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                temperature=0.0,
+                                presence_penalty=1.5)
+
+    assert [session.step().token_id for _ in range(5)] == [0] * 5
+
+
+def test_presence_penalty_ignores_removed_tokens(mock_model, mock_tokenizer):
+    mock_model.return_value.logits = torch.tensor([3.0, 2.8,
+                                                   2.0]).view(1, 1, -1)
+    session = GenerationSession(mock_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                temperature=0.0,
+                                presence_penalty=1.5)
+    assert [session.step().token_id for _ in range(2)] == [0, 1]
+
+    session.backtrack(2)
+
+    # Token 0 is only banned at the first position. If it still counted, token 2
+    # would be the most likely one at the second.
+    assert [session.step().token_id for _ in range(2)] == [1, 0]
+
+
+def test_operators_see_logits_with_presence_penalty(mock_model, mock_tokenizer):
+    mock_model.return_value.logits = torch.tensor([3.0, 2.0,
+                                                   1.0]).view(1, 1, -1)
+    operator = Mock(spec=Operator, return_value=0)
+    session = GenerationSession(mock_model,
+                                mock_tokenizer,
+                                prompt='hi',
+                                operator=operator,
+                                temperature=0.0,
+                                presence_penalty=1.5)
+
+    session.step()
+    session.step()
+
+    assert operator.call_args.args[0].tolist() == [2.0, 1.5, 1.0]
+
+
+@pytest.mark.parametrize('presence_penalty', [-2.1, 2.1, float('nan')])
+def test_generate_raises_for_invalid_presence_penalty(mock_model,
+                                                      mock_tokenizer,
+                                                      presence_penalty):
+    generator = Generator(mock_model, mock_tokenizer)
+
+    with pytest.raises(ValueError, match='`presence_penalty` must be'):
+        generator.generate('prompt', presence_penalty=presence_penalty)
+
+
 def make_byte_tokenizer(decoder, byte_tokens, words):
     """Builds a tokenizer with 256 byte tokens, some words and one special."""
     vocab = {token: i for i, token in enumerate([*byte_tokens, *words])}

@@ -20,6 +20,8 @@ class GenerationConfig:
             up to this value. A value of 1 disables it.
         max_backtracks_per_position: How many times generation may return to the
             same position.
+        presence_penalty: How much to lower the logit of every token that the
+            response already contains. A value of 0 disables it.
     """
     max_new_tokens: int = 100
     temperature: float = 1.0
@@ -27,6 +29,7 @@ class GenerationConfig:
     backtrack_every_n: int = 1
     top_p: float = 1.0
     max_backtracks_per_position: int = 5
+    presence_penalty: float = 0.0
 
 
 @dataclasses.dataclass

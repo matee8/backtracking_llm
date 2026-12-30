@@ -104,6 +104,10 @@ class Evaluator:
             'max_backtracks_per_position':
                 generation_config.max_backtracks_per_position,
         }
+        # Saved responses are only found again if their settings are the same,
+        # and older ones do not contain this setting.
+        if generation_config.presence_penalty != 0:
+            gen_kwargs['presence_penalty'] = generation_config.presence_penalty
 
         own_tasks = dict(tasks.EXPORTED_TASKS)
         if self.config.apply_chat_template:

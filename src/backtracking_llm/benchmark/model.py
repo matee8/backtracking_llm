@@ -18,7 +18,7 @@ from backtracking_llm.generation import Generator
 logger = logging.getLogger(__name__)
 
 GENERATION_SETTINGS = ('temperature', 'top_k', 'top_p', 'backtrack_every_n',
-                       'max_backtracks_per_position')
+                       'max_backtracks_per_position', 'presence_penalty')
 
 
 def _separates_questions(stop_text: str) -> bool:

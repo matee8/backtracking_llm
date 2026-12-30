@@ -69,7 +69,8 @@ class TestExtractPrimaryScore:
                      top_k=40,
                      backtrack_every_n=3,
                      top_p=0.9,
-                     max_backtracks_per_position=2),
+                     max_backtracks_per_position=2,
+                     presence_penalty=1.5),
     GenerationConfig(temperature=0.0),
 ])
 def test_every_generation_setting_reaches_generator(mock_generator: MagicMock,
@@ -88,7 +89,13 @@ def test_every_generation_setting_reaches_generator(mock_generator: MagicMock,
     assert settings.pop('batch_size') == 8
     assert settings.pop('stop_sequences') == ['Question:']
     assert settings.pop('think_end_token') is None
-    assert settings == dataclasses.asdict(gen_config)
+    # Answers that were saved before this setting existed must still be found.
+    assert ('presence_penalty' in settings) == (gen_config.presence_penalty
+                                                != 0)
+    assert {
+        'presence_penalty': 0.0,
+        **settings
+    } == dataclasses.asdict(gen_config)
     assert results['config']['batch_size'] == 8
     assert results['config']['torch_seed'] == 3
 

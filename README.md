@@ -161,8 +161,9 @@ print(f"Completion: {completion}")
 ```
 
 `generate` also accepts `temperature` (0 always selects the most likely token),
-`top_k`, `top_p`, `stop_sequences` and `seed`. For models that think first, pass
-`think_end_token`, e.g. `</think>`, to leave the reasoning out of the result.
+`top_k`, `top_p`, `presence_penalty`, `stop_sequences` and `seed`. For models that
+think first, pass `think_end_token`, e.g. `</think>`, to leave the reasoning out
+of the result.
 
 To process several prompts at the same time, use `generate_batch`. It takes the
 same options, but `seeds` with one seed for each prompt instead of `seed`:

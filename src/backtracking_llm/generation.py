@@ -90,7 +90,8 @@ class GenerationSession:
                  max_backtracks_per_position: int = 5,
                  top_p: float = 1.0,
                  think_end_token: Optional[str] = None,
-                 seed: Optional[int] = None) -> None:
+                 seed: Optional[int] = None,
+                 presence_penalty: float = 0.0) -> None:
         """Initialize a generation session.
 
         Args:
@@ -120,12 +121,17 @@ class GenerationSession:
                 it, and the text before it is left out of the result.
             seed: The seed for choosing tokens. If None, PyTorch's global random
                 state is used.
+            presence_penalty: How much to lower the logit of every token that
+                the generated text already contains, however often. It is
+                applied before `temperature`, also for operators. Must be
+                between -2 and 2. A value of 0 disables it.
 
         Raises:
             ValueError: If `backtrack_every_n` or `max_backtracks_per_position`
                 is not a positive integer, if `temperature` is negative, if
                 `top_k` is less than 1, if `top_p` is not in the range (0, 1],
-                or if `think_end_token` is not a single token.
+                if `presence_penalty` is not between -2 and 2, or if
+                `think_end_token` is not a single token.
         """
         if backtrack_every_n < 1:
             raise ValueError('`backtrack_every_n` must be a positive integer')
@@ -140,6 +146,9 @@ class GenerationSession:
             raise ValueError(
                 '`top_p` must be greater than 0 and less than or equal to 1')
 
+        if not -2.0 <= presence_penalty <= 2.0:
+            raise ValueError('`presence_penalty` must be between -2 and 2')
+
         if max_backtracks_per_position < 1:
             raise ValueError(
                 '`max_backtracks_per_position` must be a positive integer')
@@ -153,6 +162,7 @@ class GenerationSession:
         self.temperature = temperature
         self.top_k = top_k
         self.top_p = top_p
+        self.presence_penalty = presence_penalty
         self.stop_sequences = stop_sequences or []
         self.max_backtracks_per_position = max_backtracks_per_position
         self._eos_token_ids = self._collect_eos_token_ids()
@@ -362,6 +372,12 @@ class GenerationSession:
         Returns:
             StepResult with token information and backtracking request.
         """
+        if self.presence_penalty != 0:
+            generated_ids = self._input_ids[0, self.prompt_length:]
+            next_token_logits = next_token_logits.clone()
+            # Repeated IDs are still only lowered once.
+            next_token_logits[0, generated_ids] -= self.presence_penalty
+
         if self.temperature > 0:
             next_token_logits = next_token_logits / self.temperature
 
@@ -562,7 +578,8 @@ class Generator:
                  max_backtracks_per_position: int = 5,
                  top_p: float = 1.0,
                  think_end_token: Optional[str] = None,
-                 seed: Optional[int] = None) -> str:
+                 seed: Optional[int] = None,
+                 presence_penalty: float = 0.0) -> str:
         """Generates text from a prompt using the backtracking strategy.
 
         Args:
@@ -592,6 +609,10 @@ class Generator:
                 it, and the text before it is left out of the result.
             seed: The seed for choosing tokens. If None, PyTorch's global random
                 state is used.
+            presence_penalty: How much to lower the logit of every token that
+                the generated text already contains, however often. It is
+                applied before `temperature`, also for operators. Must be
+                between -2 and 2. A value of 0 disables it.
 
         Returns:
             The generated text, without the prompt.
@@ -600,7 +621,8 @@ class Generator:
             ValueError: If `backtrack_every_n` or `max_backtracks_per_position`
                 is not a positive integer, if `temperature` is negative, if
                 `top_k` is less than 1, if `top_p` is not in the range (0, 1],
-                or if `think_end_token` is not a single token.
+                if `presence_penalty` is not between -2 and 2, or if
+                `think_end_token` is not a single token.
         """
         session = GenerationSession(
             model=self.model,
@@ -615,7 +637,8 @@ class Generator:
             max_backtracks_per_position=max_backtracks_per_position,
             top_p=top_p,
             think_end_token=think_end_token,
-            seed=seed)
+            seed=seed,
+            presence_penalty=presence_penalty)
 
         while not session.done:
             result = session.step()

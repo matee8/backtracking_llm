@@ -203,6 +203,19 @@ def test_backtracks_widen_the_limits(run, model_path):
     assert ' 0 impossible' not in output
 
 
+@pytest.mark.parametrize('saved, expected_status', [(1.5, 0), (0.0, 1)])
+def test_answers_must_match_the_saved_presence_penalty(run, model_path, saved,
+                                                       expected_status):
+    save_answers(model_path, presence_penalty=1.5)
+    edit_answers(lambda _, entry: entry['request']['settings'].update(
+        presence_penalty=saved))
+
+    status, output = run()
+
+    assert status == expected_status, output
+    assert (abs(get_z_score(output)) > 4) == (expected_status == 1)
+
+
 @pytest.mark.parametrize('temperature', [0.8, 1.25])
 def test_other_temperature_fails(run, model_path, temperature):
     save_answers(model_path, temperature=temperature)

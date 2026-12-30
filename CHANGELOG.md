@@ -8,6 +8,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+-   `presence_penalty` lowers the logits of tokens that the generated text
+    already contains. The published scores of Qwen3.5 0.8B and 2B were measured
+    with a value of 1.5. It is off by default, and also available for
+    benchmarks.
+
 ### Changed
 
 -   Operators raise an `IndexError` if `position` is too high, instead of

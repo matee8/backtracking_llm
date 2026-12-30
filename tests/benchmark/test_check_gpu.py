@@ -34,6 +34,7 @@ def run(monkeypatch, capsys, model_path, arithmetic_task):
                 'path': model_path,
                 'model_kwargs': {},
                 'temperature': 1.0,
+                'presence_penalty': 1.5,
                 'answer_batch_size': 4
             }
         })

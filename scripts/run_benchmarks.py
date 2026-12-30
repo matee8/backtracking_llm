@@ -117,7 +117,8 @@ MMLU_PRO_TUNE = select_mmlu_pro(0, 20)
 MMLU_PRO_FINAL = select_mmlu_pro(20, 92)
 MMLU_PRO_SHORT = select_mmlu_pro(20, 40)
 IFBENCH = Benchmark('ifbench', ['ifbench'])
-# Most unfinished answers of the two smallest models end in an exact loop here.
+# Without `presence_penalty`, most unfinished answers of the two smallest models
+# ended in an exact loop here.
 IFBENCH_LOOPS = dataclasses.replace(IFBENCH,
                                     extra_configurations=('CycleRepetition',))
 IFEVAL = Benchmark('ifeval', ['ifeval'])
@@ -199,7 +200,8 @@ def create_job(phase: str, model_name: str, configuration: str,
         generation=GenerationConfig(max_new_tokens=benchmark.max_new_tokens,
                                     temperature=model['temperature'],
                                     top_k=check_gpu.TOP_K,
-                                    top_p=check_gpu.TOP_P),
+                                    top_p=check_gpu.TOP_P,
+                                    presence_penalty=model['presence_penalty']),
         evaluation=EvaluationConfig(
             tasks=benchmark.tasks,
             samples=benchmark.samples,

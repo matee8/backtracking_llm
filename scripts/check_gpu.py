@@ -40,6 +40,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
             'dtype': 'bfloat16'
         },
         'temperature': 1.0,
+        'presence_penalty': 1.5,
         'answer_batch_size': 16,
     },
     'qwen3.5-2b': {
@@ -48,6 +49,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
             'dtype': 'bfloat16'
         },
         'temperature': 1.0,
+        'presence_penalty': 1.5,
         'answer_batch_size': 8,
     },
     'qwen3.5-4b': {
@@ -57,6 +59,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
             'quantization_config': FOUR_BIT
         },
         'temperature': 1.0,
+        'presence_penalty': 1.5,
         'answer_batch_size': 4,
     },
     'nanbeige4.3-3b': {
@@ -67,6 +70,7 @@ MODELS: Dict[str, Dict[str, Any]] = {
             'trust_remote_code': True
         },
         'temperature': 0.6,
+        'presence_penalty': 0.0,
         'answer_batch_size': 2,
     },
 }
@@ -240,7 +244,7 @@ def count_correct(results: Dict[str, Any]) -> str:
     return f'{n_correct} of {len(samples)} correct'
 
 
-def measure_answers(generator: Generator, temperature: float, task: Any,
+def measure_answers(generator: Generator, model: Dict[str, Any], task: Any,
                     n_questions: int, thinking: bool,
                     operator: Optional[Operator], output_dir: pathlib.Path,
                     batch_size: int) -> None:
@@ -260,11 +264,13 @@ def measure_answers(generator: Generator, temperature: float, task: Any,
                          think_end_token=THINK_END_TOKEN if thinking else None,
                          batch_size=batch_size)).run(
                              generator,
-                             GenerationConfig(max_new_tokens=MAX_ANSWER_TOKENS,
-                                              temperature=temperature,
-                                              top_k=TOP_K,
-                                              top_p=TOP_P), counter,
-                             response_log)
+                             GenerationConfig(
+                                 max_new_tokens=MAX_ANSWER_TOKENS,
+                                 temperature=model['temperature'],
+                                 top_k=TOP_K,
+                                 top_p=TOP_P,
+                                 presence_penalty=model['presence_penalty']),
+                             counter, response_log)
     # Loading the questions can take minutes, so it is not counted.
     seconds = time.perf_counter() - counter.start_times[0]
     results_path = path.with_name(f'{path.stem}_results.json')
@@ -334,10 +340,9 @@ def main() -> None:
     operator = CycleRepetition() if args.cycle_repetition else None
     batch_size = model['answer_batch_size']
     for task in args.benchmarks or BENCHMARKS:
-        while batch_size and not fits(
-                measure_answers, generator, model['temperature'], task,
-                BENCHMARKS[task], not args.no_thinking, operator, output_dir,
-                batch_size):
+        while batch_size and not fits(measure_answers, generator, model, task,
+                                      BENCHMARKS[task], not args.no_thinking,
+                                      operator, output_dir, batch_size):
             batch_size //= 2
 
 

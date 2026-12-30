@@ -226,6 +226,16 @@ def test_only_the_aime_phase_has_a_higher_token_limit(script):
     assert all(limit == {8192} for limit in limits.values())
 
 
+def test_qwen_uses_its_published_sampling_settings(script):
+    for job in create_all_jobs(script):
+        settings = job.generation
+        used = (settings.temperature, settings.top_p, settings.top_k,
+                settings.presence_penalty)
+        is_qwen = job.model_name_or_path.startswith('Qwen/')
+        assert used == ((1.0, 0.95, 20, 1.5) if is_qwen else
+                        (0.6, 0.95, 20, 0.0))
+
+
 def test_every_job_has_valid_operator_settings(script):
     for job in create_all_jobs(script):
         # A job without an operator must run the baseline, and only then.
